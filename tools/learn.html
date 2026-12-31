@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Relevé des basses</title>
+<style>
+body { margin: 0; min-height: 100vh; box-sizing: border-box; padding: 5vh 24px; background: #000; color: #fff; font: 17px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 720px; margin: auto; }
+h1 { margin: 0 0 4px; font-size: 32px; letter-spacing: -.02em; }
+p { margin: 0 0 20px; color: #aaa; }
+section { margin: 0 0 16px; padding: 20px 22px; border-radius: 22px; background: #161618; }
+h2 { margin: 0 0 4px; font-size: 19px; }
+section p { margin-bottom: 14px; }
+button, label { display: inline-block; padding: 11px 22px; border: 0; border-radius: 99px; background: #2bff72; color: #021; font: 600 16px "Segoe UI", system-ui, sans-serif; cursor: pointer; }
+button:disabled { opacity: .4; }
+:is(button, label):focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.over { outline: 3px dashed #2bff72; }
+#log div { padding: 5px 0; border-top: 1px solid #222; color: #ccc; font-size: 15px; }
+#slot { border-radius: 14px; }
+</style>
+<main>
+<h1>Relevé des basses</h1>
+<p id="state" role="status">Chargement de la playlist…</p>
+<section id="drop"><h2>Avec tes fichiers audio</h2><p>Le plus rapide : quelques secondes par morceau. Dépose ici ceux que tu as. Ils sont analysés sur ce PC et ne partent nulle part.</p><input id="files" type="file" accept="audio/*,video/*" multiple hidden><label for="files" tabindex="0">Choisir des fichiers</label></section>
+<section><h2>En écoutant la playlist</h2><p>En silence et en vitesse double. Accepte le partage de cet onglet avec son audio, et laisse la fenêtre ouverte.</p><button id="go" disabled>Écouter ce qui manque</button></section>
+<section><h2>Mettre sur le site</h2><p>Envoie les relevés, jamais les sons. La télé les a après un rechargement de la page, environ une minute plus tard.</p><button id="out" disabled>Mettre en ligne</button></section>
+<div id="slot"></div>
+<div id="log"></div>
+</main>
+<script type="module">
+import { Ear } from '../ear.js';
+import { Clock } from '../clock.js';
+import { named } from '../player.js';
+const { list: LIST, rate: RATE, have, fresh } = await (await fetch('/setup')).json(), STEP = .1, $ = id => document.getElementById(id);
+const send = body => fetch('/done', { method: 'POST', body: JSON.stringify(body) }).then(answer => answer.json());
+const log = text => $('log').prepend(Object.assign(document.createElement('div'), { textContent: text }));
+const known = {}, done = new Set(have);
+$('out').disabled = !fresh;
+$('out').onclick = async () => {
+  $('out').disabled = true;
+  const { ok, said } = await (await fetch('/publish', { method: 'POST' })).json();
+  log(said);
+  $('out').disabled = ok;
+};
+let ids = [], take = null, tick = null;
+const missing = () => ids.filter(id => !done.has(id)), nameOf = id => { const { title, artist } = named(known[id] ?? {}); return title ? `${artist} - ${title}` : id; };
+const count = (more = '') => { $('state').textContent = `${ids.length - missing().length} morceaux relevés sur ${ids.length}${more}`; };
+const make = () => ({ levels: Array(7).fill(0), hear(levels) { this.levels = levels; }, strike(force) { this.hit = force; }, follow(beat) { this.beat = beat; } });
+const visual = make(), ear = new Ear(visual, () => { $('go').disabled = false; take?.end('partage arrêté'); });
+
+// Un minuteur à part : celui d'une page cachée ralentit.
+const beat = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 12)'])));
+beat.onmessage = () => tick?.();
+
+await new Promise(ready => { window.onYouTubeIframeAPIReady = ready; document.head.append(Object.assign(document.createElement('script'), { src: 'https://www.youtube.com/iframe_api' })); });
+const tube = await new Promise(ready => { const made = new YT.Player('slot', { width: 356, height: 200, playerVars: { controls: 0, playsinline: 1, origin: location.origin }, events: { onReady: () => ready(made), onError: event => take?.fail(event.data) } }); });
+tube.mute();
+tube.cuePlaylist({ listType: 'playlist', list: LIST });
+for (let i = 0; i < 60 && !tube.getPlaylist()?.length; i++) await new Promise(next => setTimeout(next, 250));
+ids = [...new Set(tube.getPlaylist() ?? [])];
+count(ids.length ? '' : ' : la playlist ne s\'ouvre pas, recharge la page');
+await Promise.all(ids.map(async id => { try { const { title, author_name: author } = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`)).json(); known[id] = { title, author }; } catch { /* sans titre */ } }));
+$('go').disabled = !missing().length;
+
+// Une mesure : le coup, le tempo et les niveaux, rangés par dixième de seconde.
+class Sheet {
+  constructor() { Object.assign(this, { hits: [], beats: [], rows: [], sum: null, count: 0, slot: 0 }); }
+  add(at, { hit, beat, levels }) {
+    if (hit) this.hits.push([+at.toFixed(2), +hit.toFixed(2)]);
+    if (beat) this.beats.push([+at.toFixed(2), +beat.bpm.toFixed(2), +beat.phase.toFixed(3)]);
+    const next = Math.floor(at / STEP);
+    if (next !== this.slot) { if (this.sum) this.rows[this.slot] = this.sum.map(n => +(n / this.count).toFixed(3)); Object.assign(this, { slot: next, sum: null, count: 0 }); }
+    this.sum = levels.map((n, i) => n + (this.sum?.[i] ?? 0));
+    this.count++;
+  }
+  pack(more) { return { hits: this.hits, beats: this.beats, rows: this.rows, step: STEP, ...more }; }
+}
+async function keep(sheet) {
+  const { ok, said } = await send(sheet);
+  if (ok) { done.add(sheet.id); $('out').disabled = false; }
+  log(`${nameOf(sheet.id)} : ${said}`);
+  count();
+  return ok;
+}
+
+function listen(id) {
+  return new Promise(finish => {
+    const clock = new Clock(), sheet = new Sheet(), begun = Date.now();
+    let last = performance.now(), woken = 0;
+    ear.tune(id);
+    tube.mute();
+    tube.loadVideoById(id);
+    let missed = 0;
+    const end = why => { tick = null; take = null; finish(sheet.pack({ id, why, seconds: tube.getDuration(), rate: RATE })); };
+    // L'erreur 5 passe souvent au deuxième essai ; les autres disent que le morceau est bloqué.
+    take = { end, fail: code => (code === 5 && ++missed < 6 ? setTimeout(() => tube.loadVideoById(id), 800 * missed) : end(`erreur ${code}`)) };
+    tick = () => {
+      const now = performance.now(), dt = (now - last) / 1000, state = tube.getPlayerState(), length = tube.getDuration();
+      last = now;
+      if (state === 1 && tube.isMuted()) { tube.unMute(); tube.setVolume(100); }
+      if (state === 1 && tube.getPlaybackRate() !== RATE) tube.setPlaybackRate(RATE);
+      if (state !== 1 && state !== 0 && now - woken > 3000) { woken = now; tube.playVideo(); }
+      visual.hit = 0;
+      visual.beat = null;
+      ear.step(dt, true);
+      const at = clock.read(tube.getCurrentTime(), RATE);
+      if (at !== null && state === 1) sheet.add(at, visual);
+      if (state === 0 || (length && at > length - .4)) end('fini');
+      else if (now - clock.fresh > 40000 || Date.now() - begun > 15 * 60000) end('bloqué');
+    };
+  });
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  tube.mute();
+  // Le son est capté sans sortir des enceintes : sinon, on n'écoute pas.
+  const { mediaDevices } = navigator, ask = MediaDevices.prototype.getDisplayMedia.bind(mediaDevices);
+  mediaDevices.getDisplayMedia = async wanted => {
+    wanted.audio.suppressLocalAudioPlayback = true;
+    const stream = await ask(wanted), [sound] = stream.getAudioTracks();
+    if (sound && sound.getSettings().suppressLocalAudioPlayback !== true) { stream.getTracks().forEach(track => track.stop()); throw new Error('Choisis cet onglet : là, le son sortirait des enceintes.'); }
+    return stream;
+  };
+  try { await ear.listen('tab'); } catch (error) { $('go').disabled = false; return log(error.name === 'NotAllowedError' ? 'Partage refusé.' : error.message); }
+  const tried = {};
+  for (let id; ear.source === 'tab' && (id = missing().find(one => (tried[one] ?? 0) < 2));) {
+    tried[id] = (tried[id] ?? 0) + 1;
+    count(`, en cours : ${nameOf(id)}`);
+    await keep(await listen(id));
+  }
+  tube.stopVideo();
+  ear.stop();
+  $('go').disabled = !missing().length;
+};
+
+// Un fichier : le même calcul, sans attendre la fin du morceau.
+async function study(file) {
+  const probe = new OfflineAudioContext(1, 1, 48000), sound = await probe.decodeAudioData(await file.arrayBuffer());
+  const context = new OfflineAudioContext(1, sound.length, sound.sampleRate), input = context.createBufferSource(), out = make(), alone = new Ear(out, () => {}), sheet = new Sheet();
+  input.buffer = sound;
+  alone.hook(context, input);
+  alone.tune('');
+  const every = .016;
+  let last = 0;
+  const plan = at => { if (at < sound.duration - .05) context.suspend(at).then(() => { const now = context.currentTime; out.hit = 0; out.beat = null; alone.step(now - last, true, now); last = now; sheet.add(now, out); plan(now + every); context.resume(); }); };
+  plan(every);
+  input.start();
+  await context.startRendering();
+  return sheet.pack({ why: 'fini', seconds: sound.duration, rate: 1, file: true });
+}
+const words = text => new Set(text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(word => word.length > 1 && !/^(official|officiel|video|audio|lyrics?|clip|feat|ft|prod|mp3|wav|m4a|hd|hq|music)$/.test(word)));
+function match(name) {
+  const own = words(name), rated = ids.map(id => {
+    if (name.includes(id)) return [9, id];
+    const { title } = named(known[id] ?? {}), main = [...words(title)], all = words(`${known[id]?.title ?? ''} ${known[id]?.author ?? ''}`), common = [...own].filter(word => all.has(word)).length;
+    return [main.length && main.every(word => own.has(word)) ? 1 + common / Math.max(1, all.size) : common / Math.max(own.size, all.size), id];
+  }).sort((a, b) => b[0] - a[0]);
+  return rated[0]?.[0] >= .5 ? rated[0][1] : null;
+}
+async function read(files) {
+  for (const file of files) {
+    const id = match(file.name);
+    if (!id) { log(`${file.name} : aucun morceau de la playlist ne porte ce nom`); continue; }
+    count(`, en cours : ${nameOf(id)}`);
+    try {
+      const length = { id, ...await study(file) };
+      await keep(length);
+    } catch { log(`${file.name} : fichier illisible`); }
+  }
+  count();
+}
+$('files').onchange = () => read([...$('files').files]);
+document.querySelector('label').onkeydown = event => { if (event.key === 'Enter') $('files').click(); };
+addEventListener('dragover', event => { event.preventDefault(); $('drop').classList.add('over'); });
+addEventListener('dragleave', () => $('drop').classList.remove('over'));
+addEventListener('drop', event => { event.preventDefault(); $('drop').classList.remove('over'); read([...event.dataTransfer.files]); });
+window.learn = { match, study, ids };
+</script>

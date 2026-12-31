@@ -1,5 +1,5 @@
-// Ce que « entendent » les effets. Une page n'a pas le droit d'écouter le lecteur YouTube : sur une télé, le rythme est
-// inventé (`beat`). Sur un ordinateur, le navigateur peut donner le vrai son de l'onglet (`tab`) ; le micro marche partout.
+// Ce que « entendent » les effets. Une page n'a pas le droit d'écouter le lecteur YouTube : sur une télé, elle suit les vraies basses
+// du morceau, relevées à l'avance (`beats/`, voir tools/learn.mjs), ou un rythme inventé s'il n'y est pas encore (`beat`). Sur un ordinateur, le navigateur peut donner le vrai son de l'onglet (`tab`) ; le micro marche partout.
 const EDGES = [11, 110, 220, 440, 900, 2000, 4500, 12000];      // les bandes de l'app (audio.rs)
 const FLOOR = .002, HOP = 1 / 60;
 
@@ -58,7 +58,19 @@ class Tempo {
 }
 
 export class Ear {
-  constructor(visual, lost) { Object.assign(this, { visual, lost, source: 'beat', bpm: 126, turn: 0, count: -1, time: 0 }); }
+  constructor(visual, lost) { Object.assign(this, { visual, lost, source: 'beat', sheet: null, seen: null, place: () => null, bpm: 126, turn: 0, count: -1, time: 0 }); }
+
+  // Le relevé du morceau, s'il existe.
+  async load(id) {
+    this.sheet = null;
+    this.wanted = id;
+    try {
+      this.index ??= fetch('beats/index.json').then(answer => (answer.ok ? answer.json() : [])).catch(() => []);
+      if (!(await this.index).includes(id)) return;
+      const sheet = await (await fetch(`beats/${id}.json`)).json();
+      if (this.wanted === id) Object.assign(this, { sheet, seen: null });
+    } catch { /* le rythme inventé reste */ }
+  }
 
   // Un tempo par morceau, toujours le même pour le même.
   tune(id) {
@@ -82,12 +94,17 @@ export class Ear {
       : await mediaDevices.getDisplayMedia({ video: { frameRate: 1 }, audio: { ...raw, suppressLocalAudioPlayback: false }, preferCurrentTab: true, selfBrowserSurface: 'include', systemAudio: 'include' });
     const [sound] = stream.getAudioTracks();
     if (!sound) { stream.getTracks().forEach(track => track.stop()); throw new Error("Aucun son partagé. Recommence en choisissant cet onglet et en cochant le partage de l'audio."); }
-    const context = this.context = new AudioContext();
+    const context = new AudioContext();
     await context.resume();
-    const input = context.createMediaStreamSource(new MediaStream([sound]));
-    const make = size => { const node = context.createAnalyser(); Object.assign(node, { fftSize: size, smoothingTimeConstant: 0, minDecibels: -120, maxDecibels: 0 }); input.connect(node); return { node, size, data: new Float32Array(size / 2) }; };
-    Object.assign(this, { stream, source, low: make(4096), high: make(2048), peaks: Array(7).fill(FLOOR), hits: new Hits(), tempo: new Tempo() });
+    this.hook(context, context.createMediaStreamSource(new MediaStream([sound])));
+    Object.assign(this, { stream, source });
     sound.onended = () => { this.stop(); this.lost(); };
+  }
+
+  // Les mesures, sur n'importe quel son.
+  hook(context, input) {
+    const make = size => { const node = context.createAnalyser(); Object.assign(node, { fftSize: size, smoothingTimeConstant: 0, minDecibels: -120, maxDecibels: 0 }); input.connect(node); return { node, size, data: new Float32Array(size / 2) }; };
+    Object.assign(this, { context, source: 'file', low: make(4096), high: make(2048), peaks: Array(7).fill(FLOOR), hits: new Hits(), tempo: new Tempo() });
   }
 
   stop() {
@@ -98,10 +115,10 @@ export class Ear {
     this.visual.follow(null);
   }
 
-  step(dt, playing) {
+  step(dt, playing, now = performance.now() / 1000) {
     const { visual } = this;
     if (!playing) return visual.hear(visual.levels.map(() => 0));
-    if (this.source === 'beat') return this.invent(dt);
+    if (this.source === 'beat') return this.sheet ? this.replay(this.place()) : this.invent(dt);
     const amplitudes = ({ node, data }) => { node.getFloatFrequencyData(data); return Array.from(data, db => (db > -120 ? 4.76 * 10 ** (db / 20) : 0)); };
     const low = amplitudes(this.low), high = amplitudes(this.high), { sampleRate } = this.context;
     let loudness = 0, bass = [];
@@ -114,9 +131,26 @@ export class Ear {
       return strength < FLOOR ? 0 : strength / this.peaks[band];
     });
     visual.hear(levels);
-    const hit = this.hits.measure(bass, loudness, performance.now() / 1000), beat = this.tempo.push(high.slice(0, 512), dt);
+    const hit = this.hits.measure(bass, loudness, now), beat = this.tempo.push(high.slice(0, 512), dt);
     if (hit) visual.strike(hit);
     if (beat) visual.follow(beat);
+  }
+
+  // `at` : la position dans le morceau, ou rien si elle n'avance pas (chargement, publicité).
+  replay(at) {
+    const { visual, sheet } = this, { hits, beats, levels, step } = sheet;
+    if (at === null) { this.seen = null; return visual.hear(visual.levels.map(() => 0)); }
+    const last = levels.length / 7 - 1, row = Math.max(0, Math.min(last, at / step - .5)), one = Math.floor(row), two = Math.min(last, one + 1), part = row - one;
+    visual.hear(visual.levels.map((_, i) => ((1 - part) * parseInt(levels[one * 7 + i], 16) + part * parseInt(levels[two * 7 + i], 16)) / 15));
+    if (this.seen !== null && at > this.seen && at - this.seen < .5) {
+      let most = 0;
+      for (const [when, force] of hits) if (when > this.seen && when <= at) most = Math.max(most, force);
+      if (most) visual.strike(most);
+    }
+    // Un retour de quelques millièmes n'est pas un saut : le même coup ne tombe pas deux fois.
+    if (this.seen === null || at > this.seen || this.seen - at > .3) this.seen = at;
+    const beat = beats.findLast(([when]) => when <= at) ?? beats[0];
+    if (beat) visual.follow({ bpm: beat[1], phase: (((beat[2] + (at - beat[0]) * beat[1] / 60) % 1) + 1) % 1 });
   }
 
   invent(dt) {

@@ -1,5 +1,6 @@
 import { bare, hooks, music, visual, onMedia, onOptions, show, showBehind, wake } from './scene.js';
 import { Deck, named, picture, titles } from './player.js';
+import { Clock } from './clock.js';
 import { Ear } from './ear.js';
 import { Menu } from './menu.js';
 
@@ -46,11 +47,14 @@ const deck = new Deck('tube', LIST, {
     $('start').focus();
     titles(deck.ids, all => { known = { ...known, ...all }; tell(); if (menu.shown && menu.rolls && !results) fill(); });
   },
-  track(id) { ear.tune(id); tell(); dress(id); if (menu.shown && menu.rolls) fill(); },
+  track(id) { ear.tune(id); ear.load(id); tell(); dress(id); if (menu.shown && menu.rolls) fill(); },
   fail: text => { if (deck.started) note(text); else $('count').textContent = text; },
 });
 
-const ear = new Ear(visual, () => { note("Le partage du son s'est arrêté : le rythme est de nouveau simulé."); if (menu.shown && menu.fine) menu.redraw(); });
+const ear = new Ear(visual, () => { note("Le partage du son s'est arrêté : les effets sont de nouveau en automatique."); if (menu.shown && menu.fine) menu.redraw(); });
+// `tv.lag` : une télé sort parfois le son après l'image.
+const clock = new Clock();
+ear.place = () => { const at = clock.read(deck.rolling ? deck.position : NaN); return at === null ? null : at - (menu.saved['tv.lag'] ?? 0); };
 hooks.step = (dt, playing) => ear.step(dt, playing);
 hooks.seek = position => { deck.seek(position); tell(); };
 hooks.busy = () => menu.shown;
@@ -150,7 +154,7 @@ async function search() {
   fill();
 }
 
-const SOURCES = [['beat', 'Rythme simulé'], ['tab', "Le vrai son de l'onglet"], ['mic', 'Le micro']];
+const SOURCES = [['beat', 'Automatique'], ['tab', "Le vrai son de l'onglet"], ['mic', 'Le micro']];
 function songs(page, view) {
   list = make('div', 'row');
   if (view === 'queue') { page.append(list); return fill(); }
@@ -169,19 +173,19 @@ function songs(page, view) {
 function extra(page) {
   page.append(menu.row({ label: 'Lecteur YouTube dans le coin', hint: 'À montrer si une pub attend un clic sur « Ignorer »', choices: [[false, 'Caché'], [true, 'Visible']], value: () => root.classList.contains('tube'), write: value => ({ 'tv.tube': value }) }));
   const second = make('div', 'row'), chips = make('div', 'chips');
-  second.append(make('h2', '', 'Les effets suivent'), make('small', '', "Une page web n'entend pas YouTube. Sur un ordinateur, Chrome peut partager le son de l'onglet"));
+  second.append(make('h2', '', 'Les effets suivent'), make('small', '', "Automatique : les vraies basses du morceau, relevées à l'avance. Un son pas encore relevé a un rythme simulé"));
   for (const [source, text] of SOURCES) {
     const chip = Object.assign(make('button', 'chip', text), { type: 'button' });
     chip.dataset.id = `ear ${source}`;
     chip.setAttribute('aria-pressed', ear.source === source);
     chip.onclick = async () => {
-      try { await ear.listen(source); } catch (error) { note(error.name === 'NotAllowedError' ? 'Partage refusé : le rythme reste simulé.' : error.message); }
+      try { await ear.listen(source); } catch (error) { note(error.name === 'NotAllowedError' ? 'Partage refusé : les effets restent en automatique.' : error.message); }
       menu.redraw();
     };
     chips.append(chip);
   }
   second.append(chips);
-  page.append(second);
+  page.append(second, menu.row({ label: 'Retard du son', hint: 'Si les effets tombent avant les basses, monte-le', range: true, min: -.3, max: .5, step: .05, unit: 's', value: () => menu.saved['tv.lag'] ?? 0, write: value => ({ 'tv.lag': value }) }));
 }
 
 // `tv.bare` et `tv.tube` n'existent que sur ce site.
