@@ -62,7 +62,7 @@ async function renew() {
       const songs = (await answer.json()).sort((a, b) => (b.since ?? '').localeCompare(a.since ?? '')), before = deck.ids.length;
       for (const one of songs) known[one.id] = one;
       const fresh = deck.renew(songs.map(one => one.id), added.map(one => one.id));
-      if (fresh.length) note(fresh.length > 1 ? `${fresh.length} nouveaux sons, ils passent juste après` : `Juste après : ${infoOf(fresh[0]).title}`);
+      if (fresh.length) note(fresh.length > 1 ? `${fresh.length} nouveaux sons. Juste après : ${infoOf(fresh[0]).title}` : `Juste après : ${infoOf(fresh[0]).title}`);
       if (!deck.started) $('count').textContent = `${deck.ids.length} morceaux, dans le désordre`;
       if ((fresh.length || deck.ids.length !== before) && menu.shown && menu.rolls && !results) fill();
     }

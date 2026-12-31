@@ -1,5 +1,6 @@
-// La playlist YouTube, dans le lecteur officiel. L'ordre est tiré au sort ici, sans répétition avant la fin de la liste.
+// La playlist YouTube, dans le lecteur officiel. L'ordre est tiré au sort ici, en boucle : chaque morceau passe une fois par tour.
 const SMOOTH = 1, SHARP = 9;          // bandes d'une miniature : irrégularité au plus, écart net au moins, sur 255
+const ROUND = 'round';                // les morceaux déjà entendus dans ce tour
 const LOAD = 30000;                   // ms avant de passer un morceau qui ne démarre pas
 
 const shuffled = list => {
@@ -19,7 +20,7 @@ export function named({ title = '', author = '' }) {
 export class Deck {
   // `ready(count)`, `track(id)` au changement de morceau, `fail(message)`.
   constructor(slot, list, { ready, track, fail }) {
-    Object.assign(this, { list, ready, track, fail, ids: [], order: [], at: -1, broken: new Set(), started: false, since: 0, stuck: 0 });
+    Object.assign(this, { list, ready, track, fail, ids: [], order: [], at: -1, broken: new Set(), heard: new Set(), ahead: null, retried: false, started: false, since: 0, stuck: 0 });
     window.onYouTubeIframeAPIReady = () => {
       this.tube = new YT.Player(slot, {
         width: '100%', height: '100%',
@@ -44,10 +45,11 @@ export class Deck {
       const ids = this.tube.getPlaylist?.() ?? [];
       if (!ids.length) return;
       this.ids = [...new Set(ids)];
-      this.order = shuffled(this.ids);
+      try { this.heard = new Set(JSON.parse(localStorage.getItem(ROUND))); } catch { /* premier tour */ }
+      this.order = shuffled(this.ids.filter(id => !this.heard.has(id)));
       return this.ready(this.ids.length);
     }
-    if (state === YT.PlayerState.PLAYING) { this.since = 0; this.rolling = true; }
+    if (state === YT.PlayerState.PLAYING) { this.since = 0; this.rolling = true; if (this.started && this.id && !this.heard.has(this.id)) { this.heard.add(this.id); this.keep(); } }
     if (state === YT.PlayerState.ENDED && this.started) this.next();
   }
 
@@ -55,7 +57,7 @@ export class Deck {
   refused() {
     if (!this.started || !this.id) return;
     this.broken.add(this.id);
-    if (this.broken.size >= this.order.length) return this.fail('Aucun morceau de la playlist ne peut être lu ici.');
+    if (this.ids.every(id => this.broken.has(id))) return this.fail('Aucun morceau de la playlist ne peut être lu ici.');
     this.fail('Ce morceau est bloqué hors de YouTube, on passe au suivant.');
     this.next();
   }
@@ -88,16 +90,33 @@ export class Deck {
   }
 
   next() {
-    for (let i = 0; i <= this.order.length; i++) {
-      if (++this.at >= this.order.length) {
-        const last = this.order[this.order.length - 1];
-        this.order = shuffled(this.ids);
-        if (this.order.length > 1 && this.order[0] === last) this.order.push(this.order.shift());
-        this.at = 0;
-      }
-      if (!this.broken.has(this.id)) return this.open();
+    for (let i = this.ids.length + this.order.length; i >= 0 && this.ids.length; i--) {
+      if (++this.at >= this.order.length) this.turn();
+      if (this.id && !this.broken.has(this.id)) return this.open();
     }
   }
+
+  // Au bout de l'ordre : d'abord ceux qui n'ont pas pu jouer, une fois ; puis un nouveau tour, tout le monde rejoue.
+  turn() {
+    const left = this.ids.filter(id => !this.heard.has(id) && !this.broken.has(id));
+    if (left.length && !this.retried) {
+      this.retried = true;
+      this.order.push(...shuffled(left));
+      return;
+    }
+    const last = this.order[this.order.length - 1];
+    this.heard.clear();
+    this.broken.clear();
+    this.retried = false;
+    this.ahead = null;
+    this.order = shuffled(this.ids);
+    if (this.order.length > 1 && this.order[0] === last) this.order.push(this.order.shift());
+    this.at = 0;
+    this.keep();
+  }
+
+  // Le tour en cours survit à un rechargement de la page.
+  keep() { try { localStorage.setItem(ROUND, JSON.stringify([...this.heard])); } catch { /* navigation privée */ } }
 
   previous() {
     if (this.position > 4) return this.seek(0);
@@ -118,30 +137,46 @@ export class Deck {
     this.open();
   }
 
-  // Un son ajouté passe juste après, puis fait partie de la liste.
+  // Un son ajouté ici passe juste après, puis fait partie de la liste.
   include(id) {
     if (this.ids.includes(id)) return;
     this.ids.push(id);
-    this.order.splice(this.started ? this.at + 1 : Math.floor(Math.random() * (this.order.length + 1)), 0, id);
+    if (this.started) this.lead(id); else if (!this.heard.has(id)) this.slip(id);
   }
 
-  // La playlist a changé : le morceau en cours et l'ordre déjà tiré ne bougent pas, les nouveaux passent juste après.
+  // Au hasard dans la suite, après le prochain.
+  slip(id) {
+    const from = Math.min(this.at + 2, this.order.length);
+    this.order.splice(from + Math.floor(Math.random() * (this.order.length - from + 1)), 0, id);
+  }
+
+  // Une seule place juste après : le dernier ajouté la prend, celui qui y attendait retourne au hasard dans la suite.
+  // Vingt sons ajoutés d'un coup ne passent donc pas tous à la file.
+  lead(id) {
+    const waiting = this.order[this.at + 1];
+    if (waiting && waiting === this.ahead) this.order.splice(this.at + 1, 1);
+    this.order.splice(this.at + 1, 0, id);
+    if (waiting && waiting === this.ahead) this.slip(waiting);
+    this.ahead = id;
+  }
+
+  // La playlist a changé : le morceau en cours et l'ordre déjà tiré ne bougent pas.
   // `list` : le dernier ajouté d'abord. `kept` : ceux ajoutés depuis ce site. Renvoie les nouveaux.
   renew(list, kept = []) {
     const now = new Set([...list, ...kept]), fresh = [...now].filter(id => !this.ids.includes(id));
     if (!list.length) return [];
     for (const id of this.ids.filter(id => !now.has(id))) this.exclude(id);
     this.ids.push(...fresh);
-    // Celui en cours, remis dans la playlist, n'a pas à passer deux fois de suite.
-    const next = fresh.filter(id => id !== this.id);
-    this.order = this.order.filter((id, i) => i <= this.at || !next.includes(id));
-    this.order.splice(this.at + 1, 0, ...next);
+    // Déjà passé dans ce tour : il attendra le suivant.
+    const [newest, ...others] = fresh.filter(id => id !== this.id && !this.heard.has(id) && !this.order.includes(id, this.at + 1));
+    for (const id of others) this.slip(id);
+    if (newest) this.lead(newest);
     return fresh;
   }
 
   // Les morceaux à venir ; `skip` en retire un pour ce tour seulement.
   get coming() { return this.order.slice(this.at + 1).filter(id => !this.broken.has(id)); }
-  skip(id) { this.order = this.order.filter((one, i) => one !== id || i <= this.at); }
+  skip(id) { this.heard.add(id); this.keep(); this.order = this.order.filter((one, i) => one !== id || i <= this.at); }
 
   exclude(id) {
     this.ids = this.ids.filter(one => one !== id);
