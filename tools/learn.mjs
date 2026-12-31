@@ -36,6 +36,8 @@ function save({ id, why, seconds, hits, beats, rows, step, rate, file }) {
   return { ok: true, said: `${hits.length} basses, ${tempo.at(-1)?.[1] ?? '?'} BPM` };
 }
 
+const playlist = () => fetch(`${option('site', SITE)}/api/list?list=${LIST}`).then(answer => (answer.ok ? answer.json() : [])).catch(() => []);
+
 // Le mode automatique. Les sons restent dans la musique du PC, leur nom porte le code YouTube entre crochets.
 const MUSIC = option('music', path.join(os.homedir(), 'Music', 'NY2027'));
 const DLP = path.join(os.homedir(), 'ghostink', 'node_modules', 'yt-dlp-exec', 'bin', 'yt-dlp.exe');
@@ -48,7 +50,9 @@ async function auto() {
   if (!words.includes('--no-download')) {
     if (!fs.existsSync(DLP)) { console.log(`yt-dlp est introuvable : ${DLP}`); return 1; }
     console.log('1/3  Téléchargement des sons qui manquent');
-    const code = await wait(DLP, ['--js-runtimes', 'node', '--no-warnings', '-f', 'ba[ext=m4a]/ba', '--download-archive', path.join(MUSIC, 'deja-pris.txt'), '-o', path.join(MUSIC, '%(title)s [%(id)s].%(ext)s'), `https://www.youtube.com/playlist?list=${LIST}`], 'inherit');
+    // La liste lue par le site : yt-dlp ne voit pas toujours les derniers ajouts. Sans elle, toute la playlist.
+    const listed = await playlist(), here = sounds(), missing = listed.filter(({ id }) => !here[id]).map(({ id }) => `https://www.youtube.com/watch?v=${id}`);
+    const code = listed.length && !missing.length ? 0 : await wait(DLP, ['--js-runtimes', 'node', '--no-warnings', '-f', 'ba[ext=m4a]/ba', '--download-archive', path.join(MUSIC, 'deja-pris.txt'), '-o', path.join(MUSIC, '%(title)s [%(id)s].%(ext)s'), ...(missing.length ? missing : [`https://www.youtube.com/playlist?list=${LIST}`])], 'inherit');
     if (code) console.log("Un son au moins n'a pas pu être téléchargé : on continue avec les autres.");
   }
   const done = new Set(have());
@@ -90,7 +94,7 @@ http.createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://x'), tell = value => { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify(value)); };
   if (request.headers.host !== `localhost:${port}`) return response.writeHead(403).end();
   if (pathname === '/setup') return tell({ list: LIST, rate, have: have(), fresh: await waiting().catch(() => false) });
-  if (pathname === '/list') return tell(await fetch(`${option('site', SITE)}/api/list?list=${LIST}`).then(answer => (answer.ok ? answer.json() : [])).catch(() => []));
+  if (pathname === '/list') return tell(await playlist());
   const own = request.method === 'POST' && request.headers.origin === `http://localhost:${port}`;
   if (pathname === '/todo') return tell(todo);
   if (pathname === '/finished' && own) { finished(); return tell({}); }
