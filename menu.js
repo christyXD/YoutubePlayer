@@ -6,7 +6,7 @@ import { known, sections } from './engine/options.js';
 // appliqué aussitôt. L'essentiel d'abord ; dessous, les options fines de l'app, mêmes noms, mêmes choix, mêmes conditions.
 const KEPT = 'look';
 const START = {          // l'allure du lecteur de l'app au moment de la copie
-  theme: 'dark', color: '#77ff00', cover: false, rainbow: 'radar', 'stage.scene': 'neuron', 'visual.mode': 'neuron', 'stage.blur': 0, 'stage.frost': .35, 'stage.pane': 'off',
+  theme: 'dark', color: '#77ff00', cover: false, rainbow: 'radar', 'stage.scene': 'neuron', 'stage.cover': 'square', 'visual.mode': 'neuron', 'stage.blur': 0, 'stage.frost': .35, 'stage.pane': 'off',
   'ambience.light': 'name', 'lava.jelly': 2.3, 'lava.shape': .7, 'lava.speed': 2.67, 'visual.again': 6, 'visual.dust': 'cover', 'visual.fluid': .15, 'visual.force': 2, 'visual.goo': 'cover',
   'visual.hush': false, 'visual.kick': 2, 'visual.match': false, 'visual.cover': true, 'visual.sag': 0, 'visual.spell': true, 'visual.texture': 'prism', 'visual.video': 'prism',
 };
@@ -18,33 +18,28 @@ const valueAt = key => key.split('.').reduce((part, name) => part[name], setting
 
 const scene = () => settings.stage.scene, on = (...names) => () => names.includes(scene());
 const glassy = () => ['smoke', 'milk', 'clear'].includes(settings.theme) && scene() !== 'ambience';
-const dyedByBase = () => (scene() === 'goo' && [settings.visual.goo, settings.visual.spell && settings.visual.inks].includes('base')) || (scene() === 'neuron' && settings.visual.dust === 'base') || (scene() === 'bubbles' && settings.visual.match && !settings.visual.cover);
-const soft = () => settings.visual.finish !== 'gloss';
-const melted = () => !bare.on && settings.stage.cover !== 'square';
+const dyedByBase = () => scene() === 'neuron' && settings.visual.dust === 'base';
 const thermal = texture => ['radar', 'prism', 'steps', 'infra', 'relief'].includes(texture);
 
 const scenes = {
   label: 'Ambiance', tiles: true,
-  choices: [['neuron', 'Neurones', 'mode-neuron'], ['goo', 'Slime', 'mode-goo'], ['gloss', 'Slime brillant', 'look-gloss'], ['bubbles', 'Bulles', 'mode-bubbles'], ['ambience', 'Pochette', 'mode-ambience']],
-  value: () => (scene() === 'goo' && !soft() ? 'gloss' : scene()),
-  write: value => { const wanted = value === 'gloss' ? 'goo' : value; return { 'stage.scene': wanted, 'visual.mode': wanted, ...(wanted === 'goo' && { 'visual.finish': value === 'gloss' ? 'gloss' : 'goo' }) }; },
+  choices: [['neuron', 'Neurones', 'mode-neuron'], ['ambience', 'Pochette', 'mode-ambience']],
+  value: scene,
+  write: value => ({ 'stage.scene': value, 'visual.mode': value }),
 };
 // Une couleur en un geste, quelle que soit l'ambiance. Les réglages d'où elle vient sont plus bas.
 const TONES = [['#ffc65c', 'Or'], ['#ff3b30', 'Rouge'], ['#ff4fd8', 'Rose'], ['#9459db', 'Violet'], ['#3186ff', 'Bleu'], ['#00d5ff', 'Cyan'], ['#77ff00', 'Vert'], ['#ffffff', 'Blanc']];
-const source = () => (scene() === 'neuron' ? 'visual.dust' : 'visual.goo'), own = () => (scene() === 'neuron' ? ['glow', 'Fluorescent'] : ['green', 'Slime vert']);
 const color = {
-  label: 'Couleur', choices: () => (scene() === 'bubbles' ? list(known.get('visual.texture')) : scene() === 'ambience' ? list(known.get('ambience.texture')) : [['cover', 'Pochette'], own(), ['rainbow', 'Arc-en-ciel'], ...TONES]),
+  label: 'Couleur', choices: () => (scene() === 'ambience' ? list(known.get('ambience.texture')) : [['cover', 'Pochette'], ['glow', 'Fluorescent'], ['rainbow', 'Arc-en-ciel'], ...TONES]),
   value: () => {
-    if (scene() === 'bubbles') return settings.visual.texture;
     if (scene() === 'ambience') return settings.ambience.texture;
-    const kind = valueAt(source());
+    const kind = settings.visual.dust;
     return kind !== 'base' ? kind : settings.cover ? 'cover' : settings.rainbow === true ? 'rainbow' : settings.rainbow ? null : settings.color;
   },
   write: value => {
-    if (scene() === 'bubbles') return { 'visual.texture': value };
     if (scene() === 'ambience') return { 'ambience.texture': value };
-    if (value === 'cover' || value === own()[0]) return { [source()]: value };
-    return { [source()]: 'base', cover: false, rainbow: value === 'rainbow', ...(value !== 'rainbow' && { color: value }) };
+    if (value === 'cover' || value === 'glow') return { 'visual.dust': value };
+    return { 'visual.dust': 'base', cover: false, rainbow: value === 'rainbow', ...(value !== 'rainbow' && { color: value }) };
   },
 };
 const list = option => option.choices.map(([value, text]) => [value, text]);
@@ -52,25 +47,18 @@ const MAIN = [
   scenes, color,
   { label: 'Fond', choices: [['dark', 'Noir'], ['light', 'Blanc'], ['galaxy', 'Verre gris'], ['smoke', 'Verre noir'], ['milk', 'Verre blanc'], ['clear', 'Verre transparent']], value: () => settings.theme, write: value => ({ theme: value }) },
   { label: 'Vitre devant', choices: [['off', 'Sans'], ['on', 'Avec']], value: () => settings.stage.pane, write: value => ({ 'stage.pane': value }) },
-  { label: 'Cover au milieu', choices: [['none', 'Sans'], ['square', 'Carrée'], ['slime', 'En slime'], ['roam', 'En slime, qui bouge']], value: () => (bare.on ? 'none' : settings.stage.cover),
-    write: value => (value === 'none' ? { 'tv.bare': true } : { 'tv.bare': false, 'stage.cover': value }) },
+  { label: 'Cover au milieu', choices: [['none', 'Sans'], ['square', 'Carrée']], value: () => (bare.on ? 'none' : 'square'),
+    write: value => (value === 'none' ? { 'tv.bare': true } : { 'tv.bare': false }) },
 ];
-const bubbly = more => () => scene() === 'bubbles' && more(), mood = more => () => scene() === 'ambience' && more(), slimy = more => () => scene() === 'goo' && more();
-const plainly = () => settings.visual.texture !== 'image' && !thermal(settings.visual.texture);
+const mood = more => () => scene() === 'ambience' && more();
 const FINE = [
-  ['visual.force', on('neuron', 'bubbles')], ['visual.hush', on('neuron', 'bubbles')],
-  ['visual.motion', on('bubbles')], ['visual.pool', bubbly(() => settings.visual.motion === 'splash')], ['visual.tempo', on('bubbles')],
-  ['visual.whole', bubbly(() => settings.visual.texture === 'image')], ['visual.rare', bubbly(() => settings.visual.texture === 'image' && settings.visual.whole)],
-  ['lava.fusion', on('bubbles')], ['lava.swallow', bubbly(() => settings.lava.fusion === 'swallow')], ['lava.speed', bubbly(() => !settings.visual.tempo)], ['lava.count', on('bubbles')], ['lava.shape', on('bubbles')], ['lava.jelly', on('bubbles')],
-  ['#visual.source', bubbly(plainly)], ['visual.color', bubbly(() => plainly() && !settings.visual.cover && !settings.visual.match && !settings.visual.rainbow)],
-  ['visual.kick', on('goo')], ['visual.fluid', slimy(soft)], ['visual.sag', on('goo')], ['visual.spell', on('goo')], ['visual.inks', slimy(() => settings.visual.spell)], ['visual.again', slimy(() => settings.visual.spell)],
+  ['visual.force', on('neuron')], ['visual.hush', on('neuron')],
   ['ambience.light', on('ambience')], ['ambience.flash', mood(() => settings.ambience.light !== 'shadows')], ['ambience.every', mood(() => settings.ambience.light === 'name')],
   ['ambience.dance', on('ambience')], ['ambience.strength', on('ambience')], ['ambience.tempo', on('ambience')], ['ambience.grain', on('ambience')],
-  ['stage.blur', on('bubbles', 'ambience')],
-  ['visual.video', () => melted() && scene() !== 'goo'],
+  ['stage.blur', on('ambience')],
   ['#source', dyedByBase], ['color', () => dyedByBase() && !settings.cover && !settings.rainbow],
-  ['drift.on', () => scene() === 'bubbles' || dyedByBase()], ['drift.seconds', () => (scene() === 'bubbles' || dyedByBase()) && settings.drift.on],
-  ['thermal.cover', () => (scene() === 'bubbles' && (thermal(settings.visual.texture) || thermal(settings.visual.rainbow))) || (dyedByBase() && thermal(settings.rainbow)) || (melted() && thermal(settings.visual.video))],
+  ['drift.on', dyedByBase], ['drift.seconds', () => dyedByBase() && settings.drift.on],
+  ['thermal.cover', () => dyedByBase() && thermal(settings.rainbow)],
   ['apps.rainbow', () => settings.stage.pane === 'on'], ['apps.lens', () => settings.stage.pane === 'on'], ['stage.frost', glassy], ['apps.tint', () => glassy() && settings.theme !== 'clear'],
 ];
 
@@ -79,6 +67,9 @@ export class Menu {
   constructor(change, songs, extra) {
     Object.assign(this, { change, songs, extra, panel: document.getElementById('panel'), page: document.getElementById('page'), saved: { ...START }, view: 'look', fine: false });
     try { Object.assign(this.saved, JSON.parse(localStorage.getItem(KEPT))); } catch { /* première visite */ }
+    // Une ambiance retirée depuis la dernière visite.
+    if (this.saved['stage.scene'] !== 'ambience') Object.assign(this.saved, { 'stage.scene': 'neuron', 'visual.mode': 'neuron' });
+    this.saved['stage.cover'] = 'square';
     document.getElementById('close').onclick = () => this.close();
     addEventListener('popstate', () => { if (this.shown) this.hide(); });
   }
