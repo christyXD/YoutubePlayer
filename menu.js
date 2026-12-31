@@ -1,4 +1,5 @@
 import { settings } from './engine/settings.js';
+import { bare } from './scene.js';
 import { known, sections } from './engine/options.js';
 
 // Les réglages, par-dessus le lecteur, sur une seule liste : haut et bas changent de ligne, gauche et droite changent le choix,
@@ -19,7 +20,7 @@ const scene = () => settings.stage.scene, on = (...names) => () => names.include
 const glassy = () => ['smoke', 'milk', 'clear'].includes(settings.theme) && scene() !== 'ambience';
 const dyedByBase = () => (scene() === 'goo' && [settings.visual.goo, settings.visual.spell && settings.visual.inks].includes('base')) || (scene() === 'neuron' && settings.visual.dust === 'base') || (scene() === 'bubbles' && settings.visual.match && !settings.visual.cover);
 const soft = () => settings.visual.finish !== 'gloss';
-const melted = () => settings.stage.cover !== 'square';
+const melted = () => !bare.on && settings.stage.cover !== 'square';
 const thermal = texture => ['radar', 'prism', 'steps', 'infra', 'relief'].includes(texture);
 
 const scenes = {
@@ -51,7 +52,8 @@ const MAIN = [
   scenes, color,
   { label: 'Fond', choices: [['dark', 'Noir'], ['light', 'Blanc'], ['galaxy', 'Verre gris'], ['smoke', 'Verre noir'], ['milk', 'Verre blanc'], ['clear', 'Verre transparent']], value: () => settings.theme, write: value => ({ theme: value }) },
   { label: 'Vitre devant', choices: [['off', 'Sans'], ['on', 'Avec']], value: () => settings.stage.pane, write: value => ({ 'stage.pane': value }) },
-  ['stage.cover'],
+  { label: 'Cover au milieu', choices: [['none', 'Sans'], ['square', 'Carrée'], ['slime', 'En slime'], ['roam', 'En slime, qui bouge']], value: () => (bare.on ? 'none' : settings.stage.cover),
+    write: value => (value === 'none' ? { 'tv.bare': true } : { 'tv.bare': false, 'stage.cover': value }) },
 ];
 const bubbly = more => () => scene() === 'bubbles' && more(), mood = more => () => scene() === 'ambience' && more(), slimy = more => () => scene() === 'goo' && more();
 const plainly = () => settings.visual.texture !== 'image' && !thermal(settings.visual.texture);
@@ -92,7 +94,7 @@ export class Menu {
     Object.assign(this, { view, fine: false });
     this.draw();
     this.page.scrollTop = 0;
-    this.stops[0]?.focus();
+    (this.page.querySelector('[aria-current=true]') ?? this.stops[0])?.focus();
   }
 
   close() {
@@ -109,6 +111,8 @@ export class Menu {
     this.change(this.saved);
   }
 
+  get rolls() { return this.view !== 'look'; }
+
   // Redessinée après un choix, avec la même ligne sous la main.
   redraw(held = document.activeElement?.dataset.id) {
     const { scrollTop } = this.page;
@@ -120,11 +124,12 @@ export class Menu {
   draw() {
     const { page } = this, press = (text, act) => { const one = button('press', text); one.dataset.id = text; one.onclick = act; page.append(one); };
     page.replaceChildren();
-    document.getElementById('help').textContent = this.view === 'songs' ? 'OK : jouer. À droite : ajouter' : 'Haut, bas : ligne. Gauche, droite : choix';
-    if (this.view === 'songs') return this.songs(page);
+    document.getElementById('help').textContent = this.view === 'songs' ? 'OK : jouer. À droite : ajouter' : this.view === 'queue' ? 'OK : jouer. À droite : retirer' : 'Haut, bas : ligne. Gauche, droite : choix';
+    if (this.rolls) return this.songs(page, this.view);
     for (const entry of MAIN) this.add(entry);
+    press("File d'attente", () => this.open('queue'));
     press('Chercher un son', () => this.open('songs'));
-    if (!this.fine) return press('Réglages fins', () => { this.fine = true; this.draw(); const first = this.stops[MAIN.length + 1]; first.focus({ preventScroll: true }); first.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    if (!this.fine) return press('Réglages fins', () => { this.fine = true; this.draw(); const first = this.stops[MAIN.length + 2]; first.focus({ preventScroll: true }); first.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
     for (const entry of FINE) this.add(entry);
     this.extra(page);
     press('Revenir aux réglages de départ', () => { this.saved = {}; this.set(START); this.open(); });

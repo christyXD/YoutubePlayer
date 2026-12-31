@@ -1,4 +1,5 @@
 // La playlist YouTube, dans le lecteur officiel. L'ordre est tiré au sort ici, sans répétition avant la fin de la liste.
+const SMOOTH = 1, SHARP = 9;          // bandes d'une miniature : irrégularité au plus, écart net au moins, sur 255
 const LOAD = 30000;                   // ms avant de passer un morceau qui ne démarre pas
 
 const shuffled = list => {
@@ -124,6 +125,10 @@ export class Deck {
     this.order.splice(this.started ? this.at + 1 : Math.floor(Math.random() * (this.order.length + 1)), 0, id);
   }
 
+  // Les morceaux à venir ; `skip` en retire un pour ce tour seulement.
+  get coming() { return this.order.slice(this.at + 1).filter(id => !this.broken.has(id)); }
+  skip(id) { this.order = this.order.filter((one, i) => one !== id || i <= this.at); }
+
   exclude(id) {
     this.ids = this.ids.filter(one => one !== id);
     this.order = this.order.filter((one, i) => one !== id || i <= this.at);
@@ -159,14 +164,18 @@ export async function titles(ids, told) {
   try { localStorage.setItem(KEPT, JSON.stringify(known)); } catch { /* navigation privée */ }
 }
 
-// Une pochette carrée publiée en vidéo a deux bandes unies sur les côtés : on ne garde que le carré.
+// Une pochette carrée publiée en vidéo a deux bandes sur les côtés, noires, unies ou floues, parfois avec le logo Vevo en bas :
+// lisses, et coupées net à la limite du carré. On ne garde alors que lui.
 async function squared(blob) {
   const image = await createImageBitmap(blob), { width: w, height: h } = image, side = Math.floor((w - h) / 2);
   if (w / h < 1.7) return blob;
   const small = Object.assign(document.createElement('canvas'), { width: 160, height: 90 }), context = small.getContext('2d', { willReadFrequently: true });
+  context.imageSmoothingQuality = 'high';
   context.drawImage(image, 0, 0, 160, 90);
-  const { data } = context.getImageData(0, 0, 160, 90), first = data.slice(0, 3);
-  for (let y = 0; y < 90; y++) for (const from of [0, 127]) for (let x = from; x < from + 33; x++) for (let c = 0; c < 3; c++) if (Math.abs(data[4 * (y * 160 + x) + c] - first[c]) > 14) return blob;
+  const { data } = context.getImageData(0, 0, 160, 90);
+  const gap = (x, z) => { let sum = 0; for (let y = 2; y < 72; y++) sum += Math.max(...[0, 1, 2].map(c => Math.abs(data[4 * (y * 160 + x) + c] - data[4 * (y * 160 + z) + c]))); return sum / 70; };
+  const rough = from => { let sum = 0; for (let x = from; x < from + 31; x++) sum += gap(x, x + 1); return sum / 31; };
+  if (Math.max(rough(1), rough(127)) > SMOOTH || Math.min(gap(32, 37), gap(127, 122)) < SHARP) return blob;
   const cut = Object.assign(document.createElement('canvas'), { width: h - 4, height: h - 4 });
   cut.getContext('2d').drawImage(image, side + 2, 2, h - 4, h - 4, 0, 0, h - 4, h - 4);
   return new Promise(done => cut.toBlob(made => done(made ?? blob), 'image/jpeg', .95));

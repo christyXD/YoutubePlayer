@@ -7,10 +7,13 @@ html, body { background: #000; }
 :root.gooey.dusty.dusty.dusty[data-theme=light]:not(.glassy) { --ink: #1D1D1F; --soft: rgb(29 29 31 / .66); --track: rgb(29 29 31 / .2); }
 .dusty[data-theme=light]:not(.glassy) #player :is(#title, #artist, #time, svg), .dusty[data-theme=light]:not(.glassy) #corner svg { filter: none !important; }
 
-/* Le lecteur YouTube, obligatoire et visible, à la plus petite taille permise : 200 px. La cover et les effets ont tout le reste. */
+/* Le lecteur YouTube joue le son. Il est sous les effets, sauf si on demande à le voir (Réglages fins). */
 #screen { position: absolute; z-index: 2; left: calc(2.4 * var(--u)); bottom: calc(2.4 * var(--u)); width: 200px; height: 200px; border-radius: calc(1.6 * var(--u)); overflow: hidden; background: #000; opacity: 0; transition: opacity .5s; }
 #screen iframe { display: block; width: 100%; height: 100%; border: 0; }
-.rolling #screen { opacity: 1; }
+.rolling.tube #screen { opacity: 1; }
+:root:not(.tube) #screen { pointer-events: none; }
+.bare #cover { visibility: hidden; }
+.line > span:empty { width: 0; }
 #player { transform: translateX(-50%) scale(1.3); transform-origin: top; top: calc(75 * var(--u)); }      /* lu depuis le canapé */
 #title { cursor: default; }
 #title:hover { text-decoration: none; }
@@ -77,3 +80,5 @@ html, body { background: #000; }
   #cover { top: 40vh; } #player { top: calc(40vh + 30 * var(--u)); }
 }
 #panel .tile[aria-pressed=true] { background: var(--on); color: #111; }
+.song:focus { position: relative; }
+.line + h2 { margin-top: calc(2 * var(--u)); }

@@ -1,4 +1,4 @@
-import { hooks, music, visual, onMedia, onOptions, show, showBehind, wake } from './scene.js';
+import { bare, hooks, music, visual, onMedia, onOptions, show, showBehind, wake } from './scene.js';
 import { Deck, named, picture, titles } from './player.js';
 import { Ear } from './ear.js';
 import { Menu } from './menu.js';
@@ -44,9 +44,9 @@ const deck = new Deck('tube', LIST, {
     $('count').textContent = `${count + added.length} morceaux, dans le désordre`;
     $('start').disabled = false;
     $('start').focus();
-    titles(deck.ids, all => { known = { ...known, ...all }; tell(); if (menu.shown && menu.view === 'songs' && !results) fill(); });
+    titles(deck.ids, all => { known = { ...known, ...all }; tell(); if (menu.shown && menu.rolls && !results) fill(); });
   },
-  track(id) { ear.tune(id); tell(); dress(id); if (menu.shown && menu.view === 'songs') fill(); },
+  track(id) { ear.tune(id); tell(); dress(id); if (menu.shown && menu.rolls) fill(); },
   fail: text => { if (deck.started) note(text); else $('count').textContent = text; },
 });
 
@@ -60,7 +60,8 @@ setInterval(tell, 500);
 let query = '', results = null, searching = false, list = null;
 const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
 
-function song(id) {
+// `side` : le bouton à sa droite, s'il n'est pas celui de la recherche.
+function song(id, side) {
   const row = make('div', 'line'), play = Object.assign(make('button', 'song'), { type: 'button' }), words = make('div'), { title, artist } = named(known[id] ?? {});
   play.dataset.id = `song ${id}`;
   if (id === deck.id) play.setAttribute('aria-current', true);
@@ -68,6 +69,7 @@ function song(id) {
   play.append(Object.assign(make('img'), { src: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, alt: '', loading: 'lazy' }), words);
   play.onclick = () => begin(() => deck.play(id));
   row.append(play);
+  if (side) return row.append(side(id)), row;
   const mine = added.some(one => one.id === id);
   if (!mine && deck.ids.includes(id)) return row;
   const put = Object.assign(make('button', 'round', mine ? '−' : '+'), { type: 'button', title: mine ? 'Retirer de la liste' : 'Ajouter à la liste' });
@@ -83,16 +85,40 @@ function song(id) {
   return row;
 }
 
+// La file : le morceau en cours, puis tout ce qui vient, dans l'ordre.
+const drop = id => {
+  const out = Object.assign(make('button', 'round', '−'), { type: 'button', title: 'Retirer de la file' });
+  out.setAttribute('aria-label', out.title);
+  out.dataset.id = `drop ${id}`;
+  out.onclick = () => {
+    const row = out.parentNode, near = (row.nextElementSibling ?? row.previousElementSibling)?.querySelector('.round, .song')?.dataset.id;
+    deck.skip(id);
+    fill();
+    list.querySelector(`[data-id="${CSS.escape(near ?? '')}"]`)?.focus({ preventScroll: true });
+  };
+  return out;
+};
+function line() {
+  const { coming } = deck;
+  list.replaceChildren(...(deck.id ? [make('h2', '', 'En cours'), song(deck.id, () => make('span'))] : []), make('h2', '', `Ensuite (${coming.length})`), ...coming.map(id => song(id, drop)));
+  if (!coming.length) list.append(make('p', 'empty', 'La liste repart dans un nouvel ordre après ce morceau.'));
+}
+
 function fill() {
   if (!list?.isConnected) return;
+  if (menu.view === 'queue') {
+    const held = document.activeElement?.dataset.id;
+    line();
+    return held && list.querySelector(`[data-id="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+  }
   const held = document.activeElement?.dataset.id, words = plain(query).split(/\s+/).filter(Boolean);
   const said = id => plain(`${known[id]?.title ?? ''} ${known[id]?.author ?? ''}`), found = deck.ids.filter(id => words.every(word => said(id).includes(word)));
-  list.replaceChildren(make('h2', '', query ? `Dans la liste (${found.length})` : `La liste (${found.length})`), ...found.map(song));
+  list.replaceChildren(make('h2', '', query ? `Dans la liste (${found.length})` : `La liste (${found.length})`), ...found.map(id => song(id)));
   if (query) {
     list.append(make('h2', '', 'Sur YouTube'));
     if (searching) list.append(make('p', 'empty', 'Recherche…'));
     else if (typeof results === 'string') list.append(make('p', 'empty', results));
-    else if (results) list.append(...results.filter(id => !found.includes(id)).map(song));
+    else if (results) list.append(...results.filter(id => !found.includes(id)).map(id => song(id)));
     else list.append(make('p', 'empty', 'Appuie sur Entrée pour chercher.'));
   }
   if (held) list.querySelector(`[data-id="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
@@ -125,7 +151,9 @@ async function search() {
 }
 
 const SOURCES = [['beat', 'Rythme simulé'], ['tab', "Le vrai son de l'onglet"], ['mic', 'Le micro']];
-function songs(page) {
+function songs(page, view) {
+  list = make('div', 'row');
+  if (view === 'queue') { page.append(list); return fill(); }
   const ask = Object.assign(make('input'), { id: 'ask', type: 'search', placeholder: 'Titre, artiste ou lien YouTube', value: query, autocomplete: 'off', enterKeyHint: 'search' });
   ask.dataset.id = 'ask';
   ask.oninput = () => { query = ask.value; results = null; searching = false; fill(); };
@@ -133,13 +161,13 @@ function songs(page) {
   form.onsubmit = event => { event.preventDefault(); search(); };
   form.append(ask);
   first.append(form);
-  list = make('div', 'row');
   page.append(first, list);
   fill();
 }
 
 // Au bout des réglages fins.
 function extra(page) {
+  page.append(menu.row({ label: 'Lecteur YouTube dans le coin', hint: 'À montrer si une pub attend un clic sur « Ignorer »', choices: [[false, 'Caché'], [true, 'Visible']], value: () => root.classList.contains('tube'), write: value => ({ 'tv.tube': value }) }));
   const second = make('div', 'row'), chips = make('div', 'chips');
   second.append(make('h2', '', 'Les effets suivent'), make('small', '', "Une page web n'entend pas YouTube. Sur un ordinateur, Chrome peut partager le son de l'onglet"));
   for (const [source, text] of SOURCES) {
@@ -156,7 +184,9 @@ function extra(page) {
   page.append(second);
 }
 
-const menu = new Menu(onOptions, songs, extra);
+// `tv.bare` et `tv.tube` n'existent que sur ce site.
+const settle = saved => { bare.on = saved['tv.bare'] ?? true; root.classList.toggle('tube', !!saved['tv.tube']); onOptions(saved); };
+const menu = new Menu(settle, songs, extra);
 
 function begin(act = () => deck.start()) {
   $('door').classList.add('gone');
@@ -174,6 +204,7 @@ function act(name) { if (deck.started) { actions[name](); tell(); } }
 for (const name of Object.keys(actions)) $(name).onclick = () => { act(name); $(name).blur(); };
 $('start').onclick = () => begin();
 $('tune').onclick = () => (menu.shown ? menu.close() : menu.open());
+$('queue').onclick = () => menu.open('queue');
 $('find').onclick = () => menu.open('songs');
 $('wide').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => note('Le plein écran est refusé ici.')); $('wide').blur(); };
 $('island').addEventListener('click', event => { if (menu.shown && !event.target.closest('button, #player')) menu.close(); });
@@ -200,7 +231,7 @@ document.addEventListener('keydown', event => {
   if (wanted && !(key === 'Enter' && document.activeElement?.closest?.('button'))) { event.preventDefault(); act(wanted); }
 });
 
-onOptions(menu.saved);
+settle(menu.saved);
 onMedia({ title: '', artist: '', playing: false, position: 0, updated_at: Date.now(), rate: 1, duration: 0 });
 show();
 Object.assign(window, { tv: { deck, ear, menu, visual, note } });      // pour la console

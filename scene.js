@@ -23,6 +23,9 @@ export const hooks = { seek() {}, step() {}, busy: () => false };      // rempli
 export const music = new Music(position => hooks.seek(position));
 export const visual = new Visual(document.createElement('canvas'));
 const lava = new Lava($('lava')), veil = new Veil($('veil')), goo = new Sticky($('goo')), dust = new Dust($('dust'));
+// Sans cover au milieu, les effets ont tout l'écran. Elle leur donne toujours ses couleurs.
+export const bare = { on: true };
+const posed = () => (bare.on ? null : music.image);
 let sheet = null, muted = false, pixels = FINEST;
 const speaking = null, ambience = new Ambience(document.createElement('canvas'));
 
@@ -136,7 +139,7 @@ function frame(now) {
   const dt = Math.min(.04, Math.max(0, (now - last) / 1000));
   last = now;
 
-  const unit = innerHeight / TALL, width = innerWidth / unit, floating = bubbles(), dusty = neural(), gooey = sticky() || dusty, melted = slime() && !!music.image;
+  const unit = innerHeight / TALL, width = innerWidth / unit, floating = bubbles(), dusty = neural(), gooey = sticky() || dusty, melted = slime() && !!posed();
   const density = Math.min(devicePixelRatio, Math.sqrt(pixels / (innerWidth * innerHeight)));
   const mood = !floating && !gooey, { classList } = root;
   setSheeted(floating && settings.visual.sheet);
@@ -152,6 +155,7 @@ function frame(now) {
   classList.toggle('glassy', !!pane);
   classList.toggle('bright', !!pane && lit * (1 - pane.alpha) + pane.color[0] * pane.alpha > .6);
   $('scene').style.transform = `scale(${unit})`;
+  classList.toggle('bare', bare.on);
   if (music.image) $('cover').style.setProperty('--shape', music.image.width / music.image.height);
 
   hooks.step(calm ? 0 : dt, music.playing && !calm);
@@ -195,7 +199,7 @@ function frame(now) {
   if (dusty) {
     dust.move(dt, music.playing || speaking ? { levels: visual.levels, bass: visual.bass, hit: visual.hit, bpm: visual.bpm, phase: visual.phase, still: look.hush && quiet, force: look.force } : null, music.playing);
     dust.draw({ density, room: [innerWidth, innerHeight], seen: [innerWidth, innerHeight], dye: look.dust, cover: music.tints, ground: pane ? null : paper(), light: isLight() && !pane, text: [0, innerHeight * .83, innerHeight * .29, innerHeight * .11], lull: .7, 
-      core: music.image ? [Math.min(.278 * music.image.width / music.image.height, .31 * innerWidth / innerHeight), .278] : null, focus: [0, music.image ? .5 - COVER.y : 0] });
+      core: posed() ? [Math.min(.278 * music.image.width / music.image.height, .31 * innerWidth / innerHeight), .278] : null, focus: [0, posed() ? .5 - COVER.y : 0] });
     if (capped) cap(dt, dust.canvas, density);
     return progress();
   }
@@ -204,8 +208,8 @@ function frame(now) {
     goo.draw(dt, {
       density, unit, ...dyed(look.goo, music.tints), gloss: (surfaceSlime() ?? look.finish) === 'gloss', glass: pane, ground: paper().map(n => n / 255), smog: surfaceLook() === 'galaxy' && !pane,
       light: isLight() && !pane, sag: look.sag, kick: look.kick, fluid: look.fluid, bass: visual.bass, hit: visual.hit, playing: music.playing,
-      word: spelled(music.image ? half * shape : 0),
-      frame: music.image && !melted ? [innerWidth / 2, COVER.y * innerHeight, half * shape, half] : null,
+      word: spelled(posed() ? half * shape : 0),
+      frame: posed() && !melted ? [innerWidth / 2, COVER.y * innerHeight, half * shape, half] : null,
     });
     if (capped) cap(dt, goo.canvas, density);
     return progress();
