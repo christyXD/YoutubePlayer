@@ -125,17 +125,17 @@ export class Deck {
     this.order.splice(this.started ? this.at + 1 : Math.floor(Math.random() * (this.order.length + 1)), 0, id);
   }
 
-  // La playlist a changé : le morceau en cours et l'ordre déjà tiré ne bougent pas, les nouveaux s'y glissent au hasard.
-  // `kept` : ceux ajoutés depuis ce site. Renvoie les nouveaux.
+  // La playlist a changé : le morceau en cours et l'ordre déjà tiré ne bougent pas, les nouveaux passent juste après.
+  // `list` : le dernier ajouté d'abord. `kept` : ceux ajoutés depuis ce site. Renvoie les nouveaux.
   renew(list, kept = []) {
     const now = new Set([...list, ...kept]), fresh = [...now].filter(id => !this.ids.includes(id));
     if (!list.length) return [];
     for (const id of this.ids.filter(id => !now.has(id))) this.exclude(id);
-    for (const id of fresh) {
-      const from = this.at + 1;
-      this.ids.push(id);
-      if (!this.order.includes(id, from)) this.order.splice(from + Math.floor(Math.random() * (this.order.length - from + 1)), 0, id);
-    }
+    this.ids.push(...fresh);
+    // Celui en cours, remis dans la playlist, n'a pas à passer deux fois de suite.
+    const next = fresh.filter(id => id !== this.id);
+    this.order = this.order.filter((id, i) => i <= this.at || !next.includes(id));
+    this.order.splice(this.at + 1, 0, ...next);
     return fresh;
   }
 
