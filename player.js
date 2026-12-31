@@ -18,9 +18,9 @@ export function named({ title = '', author = '' }) {
 }
 
 export class Deck {
-  // `ready(count)`, `track(id)` au changement de morceau, `fail(message)`.
-  constructor(slot, list, { ready, track, fail }) {
-    Object.assign(this, { list, ready, track, fail, ids: [], order: [], at: -1, broken: new Set(), heard: new Set(), ahead: null, retried: false, started: false, since: 0, stuck: 0 });
+  // `ready(count)`, `track(id)` au changement de morceau, `fail(message)`, `rescue()` : la liste par un autre chemin.
+  constructor(slot, list, { ready, track, fail, rescue = async () => [] }) {
+    Object.assign(this, { list, ready, track, fail, rescue, ids: [], order: [], at: -1, broken: new Set(), heard: new Set(), ahead: null, retried: false, started: false, since: 0, stuck: 0 });
     window.onYouTubeIframeAPIReady = () => {
       this.tube = new YT.Player(slot, {
         width: '100%', height: '100%',
@@ -37,18 +37,26 @@ export class Deck {
   load() {
     this.tube.cuePlaylist({ listType: 'playlist', list: this.list });
     clearTimeout(this.late);
-    this.late = setTimeout(() => { if (!this.ids.length) this.fail("La playlist ne s'ouvre pas. Vérifie qu'elle est publique ou non répertoriée."); }, 12000);
+    // Le lecteur ne la donne pas toujours : on la demande au site, et on recommence tant qu'elle n'est pas là.
+    this.late = setTimeout(async () => {
+      this.fill(await this.rescue().catch(() => []));
+      if (this.ids.length) return;
+      this.fail("La playlist ne s'ouvre pas encore, nouvel essai…");
+      this.load();
+    }, 5000);
+  }
+
+  fill(ids) {
+    if (this.ids.length || !ids.length) return;
+    clearTimeout(this.late);
+    this.ids = [...new Set(ids)];
+    try { this.heard = new Set(JSON.parse(localStorage.getItem(ROUND))); } catch { /* premier tour */ }
+    this.order = shuffled(this.ids.filter(id => !this.heard.has(id)));
+    this.ready(this.ids.length);
   }
 
   changed(state) {
-    if (!this.ids.length) {
-      const ids = this.tube.getPlaylist?.() ?? [];
-      if (!ids.length) return;
-      this.ids = [...new Set(ids)];
-      try { this.heard = new Set(JSON.parse(localStorage.getItem(ROUND))); } catch { /* premier tour */ }
-      this.order = shuffled(this.ids.filter(id => !this.heard.has(id)));
-      return this.ready(this.ids.length);
-    }
+    if (!this.ids.length) return this.fill(this.tube.getPlaylist?.() ?? []);
     if (state === YT.PlayerState.PLAYING) { this.since = 0; this.rolling = true; if (this.started && this.id && !this.heard.has(this.id)) { this.heard.add(this.id); this.keep(); } }
     if (state === YT.PlayerState.ENDED && this.started) this.next();
   }

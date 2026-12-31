@@ -51,16 +51,22 @@ const deck = new Deck('tube', LIST, {
     titles(deck.ids, all => { known = { ...known, ...all }; tell(); if (menu.shown && menu.rolls && !results) fill(); });
   },
   track(id) { ear.tune(id); ear.load(id); tell(); dress(id); if (menu.shown && menu.rolls) fill(); },
+  rescue: async () => (await latest()).map(one => one.id),
   fail: text => { if (deck.started) note(text); else $('count').textContent = text; },
 });
 
 // Les ajouts et les retraits faits dans YouTube arrivent ici sans toucher au morceau en cours.
+async function latest() {
+  const answer = await fetch(`api/list?list=${encodeURIComponent(LIST)}`);
+  if (!answer.ok) return [];
+  const songs = (await answer.json()).sort((a, b) => (b.since ?? '').localeCompare(a.since ?? ''));
+  for (const one of songs) known[one.id] = one;
+  return songs;
+}
 async function renew() {
   try {
-    const answer = await fetch(`api/list?list=${encodeURIComponent(LIST)}`);
-    if (answer.ok) {
-      const songs = (await answer.json()).sort((a, b) => (b.since ?? '').localeCompare(a.since ?? '')), before = deck.ids.length;
-      for (const one of songs) known[one.id] = one;
+    const songs = await latest(), before = deck.ids.length;
+    if (songs.length) {
       const fresh = deck.renew(songs.map(one => one.id), added.map(one => one.id));
       if (fresh.length) note(fresh.length > 1 ? `${fresh.length} nouveaux sons. Juste après : ${infoOf(fresh[0]).title}` : `Juste après : ${infoOf(fresh[0]).title}`);
       if (!deck.started) $('count').textContent = `${deck.ids.length} morceaux, dans le désordre`;
