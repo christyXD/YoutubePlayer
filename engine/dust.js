@@ -6,8 +6,8 @@ import { pick, tintsOf } from './tints.js';
 // Rien n'est simulé : la place d'un grain se calcule d'un coup, donc la carte graphique en bouge des centaines de milliers.
 // Les longueurs sont en part de la hauteur montrée, y vers le haut.
 const RANKS = [            // des vagues froissent le tout : leur longueur, leur poussée, leur vitesse en tours par seconde
-  { many: 3, short: .7, long: 1.4, push: .013, speed: .05 },
-  { many: 3, short: .2, long: .4, push: .003, speed: .08 }];
+  { many: 3, short: .7, long: 1.4, push: .03, speed: .11 },
+  { many: 3, short: .2, long: .4, push: .006, speed: .14 }];
 const COUNT = RANKS.reduce((sum, { many }) => sum + many, 0);
 const FIGURES = 5;         // figures en même temps : la nouvelle, et celles qui finissent de se défaire
 const BLOBS = 7;           // ellipses par figure, au plus
@@ -29,6 +29,7 @@ uniform vec4 wave[${COUNT}];   // direction et nombre d'onde (xy), phase, pouss�
 uniform vec4 spot[${FIGURES * BLOBS}];   // une ellipse : son milieu, ses deux demi-axes
 uniform vec4 lean[${FIGURES * BLOBS}];   // son angle (cosinus, sinus), la part de grains jusqu'à elle, son sens de rotation
 uniform vec4 rise[${FIGURES * BLOBS}];   // son axe vers l'écran (cosinus, sinus), 1 si elle s'enroule en hélice, son avancée le long de l'axe
+uniform vec4 bend[${FIGURES * BLOBS}];   // sa souplesse : l'arc que fait son axe, l'onde qui le parcourt, où elle en est, et ce qu'elle a de courbe vers l'écran
 uniform vec2 hold[${FIGURES}];           // ce que la figure retient : les grains vifs, et les lents
 uniform vec2 focus;            // le milieu de la figure
 uniform float middle, orbit, size, clock, mean, level[${BANDS}];
@@ -87,8 +88,13 @@ void main() {
       vec2 across = r * blob.w * vec2(cos(turn), sin(turn));
       float along = l * blob.z + lift.w;
       // L'axe, puis ce qui sort du plan de l'écran.
-      vec2 laid = vec2(along * lift.x - across.y * lift.y, across.x);
-      float z = along * lift.y + across.y * lift.x;
+      // L'axe n'est jamais droit : il s'arque, et une onde le parcourt, plus ample vers les bouts, comme une algue.
+      vec4 flex = bend[one];
+      float u = along / blob.z, tip = u * u / (1. + .35 * u * u), wag = .3 + .7 * min(1., abs(u));
+      float arc = blob.z * (flex.x * (tip - .25) + flex.y * wag * sin(2.7 * u - flex.z));
+      float deep = blob.z * flex.w * (tip - .25 + .5 * sin(2.1 * u - .8 * flex.z));
+      vec2 laid = vec2(along * lift.x - (across.y + deep) * lift.y, across.x + arc);
+      float z = along * lift.y + (across.y + deep) * lift.x;
       target = blob.xy + vec2(tilt.x * laid.x - tilt.y * laid.y, tilt.y * laid.x + tilt.x * laid.y);
       if (body) depth += held * z;
       // L'air n'est qu'attiré.
@@ -240,7 +246,7 @@ export class Dust {
       }
       return { program, at: Object.fromEntries(names.map(name => [name, gl.getUniformLocation(program, name)])) };
     };
-    this.grains = make(VERTEX, GRAIN, ['aspect', 'wave', 'spot', 'lean', 'rise', 'hold', 'focus', 'middle', 'orbit', 'size', 'clock', 'mean', 'level']);
+    this.grains = make(VERTEX, GRAIN, ['aspect', 'wave', 'spot', 'lean', 'rise', 'bend', 'hold', 'focus', 'middle', 'orbit', 'size', 'clock', 'mean', 'level']);
     this.light = make(FLAT, LIGHT, ['room', 'corner', 'zoom', 'seed', 'glow', 'pane', 'pale', 'low', 'high', 'ground', 'text', 'band', 'lull']);
     this.sheet = gl.createTexture();
     this.frame = gl.createFramebuffer();
@@ -269,6 +275,9 @@ export class Dust {
     }
     // De gauche à droite, pour que les fils relient des voisines.
     spots.sort((a, b) => a.x - b.x);
+    // Chacune a sa souplesse, tirée au sort : dans un sens ou dans l'autre, plus ou moins vite.
+    const side = () => (Math.random() < .5 ? -1 : 1);
+    for (const one of spots) Object.assign(one, { arc: side() * random(.3, .62), sway: random(.13, .24), pace: side() * random(2, 3.4), seed: random(0, 2 * Math.PI), deep: side() * random(.15, .4) });
     const sum = spots.reduce((all, one) => all + one.weight, 0);
     let part = 0;
     for (const one of spots) one.part = part += one.weight /= sum;
@@ -344,10 +353,10 @@ export class Dust {
     gl.useProgram(grains.program);
     gl.uniform2f(at.aspect, aspect, 1);
     gl.uniform4fv(at.wave, this.waves.flatMap(one => [one.x, one.y, one.phase % (2 * Math.PI), one.fold]));
-    const spots = [], leans = [], rises = [];
+    const spots = [], leans = [], rises = [], bends = [];
     for (const { blobs, age, soft } of this.figures) for (let i = 0; i < BLOBS; i++) {
       const one = blobs[i];
-      if (!one) { spots.push(0, 0, 0, 0); leans.push(1, 0, 1, 1); rises.push(1, 0, 0, 0); continue; }
+      if (!one) { spots.push(0, 0, 0, 0); leans.push(1, 0, 1, 1); rises.push(1, 0, 0, 0); bends.push(0, 0, 0, 0); continue; }
       // Autant de place que de grains : une petite ellipse brille autant qu'une grande.
       // Elle s'ouvre, se lève vers l'écran et avance le long de son axe, puis revient.
       const time = age / (soft ? 1.4 : .24), beat = time * Math.exp(1 - time), near = .86 + .28 * beat, lift = one.lift * (.35 + .65 * (1 - (1 + 2 * time) * Math.exp(-2 * time)));
@@ -355,10 +364,14 @@ export class Dust {
       spots.push(focus[0] * aspect + one.x * near, focus[1] + one.y * near, wide, Math.max(.016, wide / one.long));
       leans.push(Math.cos(angle), Math.sin(angle), one.part, Math.sign(one.turn));
       rises.push(Math.cos(lift), Math.sin(lift), one.lift > .6 ? 1 : 0, wide * (one.lift > .6 ? .25 + .5 * beat : 0));
+      // Elle fouette en s'ouvrant, puis continue de se courber et de se redresser, sans jamais s'arrêter.
+      const grown = 1 - Math.exp(-3.5 * age), turned = one.seed + one.pace * age;
+      bends.push(one.arc * (.35 + .65 * grown) * Math.cos(.62 * turned) + one.arc * .35, one.sway * (1 + .7 * beat), turned, one.deep * Math.sin(.5 * turned));
     }
     gl.uniform4fv(at.spot, spots);
     gl.uniform4fv(at.lean, leans);
     gl.uniform4fv(at.rise, rises);
+    gl.uniform4fv(at.bend, bends);
     gl.uniform2f(at.focus, focus[0] * aspect, focus[1]);
     gl.uniform2fv(at.hold, this.figures.flatMap(({ holds }) => holds.map(hold => hold.at)));
     gl.uniform1f(at.middle, focus[1]);
