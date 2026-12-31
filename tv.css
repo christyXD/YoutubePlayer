@@ -13,6 +13,10 @@ html, body { background: #000; }
 .rolling.tube #screen { opacity: 1; }
 :root:not(.tube) #screen { pointer-events: none; }
 .bare #cover { visibility: hidden; }
+/* Quatre secondes sans rien toucher : il ne reste que le titre. */
+#time, #controls { transition: opacity .4s; }
+.idle :is(#time, #controls) { opacity: 0; pointer-events: none; }
+.idle #corner { pointer-events: none; }
 .line > span:empty { width: 0; }
 #player { transform: translateX(-50%) scale(1.3); transform-origin: top; top: calc(75 * var(--u)); }      /* lu depuis le canapé */
 #title { cursor: default; }

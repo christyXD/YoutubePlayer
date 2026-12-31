@@ -209,7 +209,8 @@ function extra(page) {
 }
 
 // `tv.bare` et `tv.tube` n'existent que sur ce site.
-const settle = saved => { bare.on = saved['tv.bare'] ?? true; root.classList.toggle('tube', !!saved['tv.tube']); onOptions(saved); };
+// Caché, le lecteur YouTube ne reçoit ni la souris ni la télécommande : sinon la télé ouvre ses propres commandes de vidéo.
+const settle = saved => { $('screen').inert = !saved['tv.tube']; bare.on = saved['tv.bare'] ?? true; root.classList.toggle('tube', !!saved['tv.tube']); onOptions(saved); };
 const menu = new Menu(settle, songs, extra);
 
 function begin(act = () => deck.start()) {
@@ -235,23 +236,52 @@ $('island').addEventListener('click', event => { if (menu.shown && !event.target
 
 const BACK = [10009, 461];      // la touche retour des télés Samsung et LG
 const MEDIA = { MediaPlayPause: 'toggle', MediaPlay: 'toggle', MediaPause: 'toggle', MediaTrackNext: 'next', MediaFastForward: 'next', MediaTrackPrevious: 'previous', MediaRewind: 'previous' };
+
+window.addEventListener('blur', () => setTimeout(() => {
+  if (document.activeElement?.tagName !== 'IFRAME' || root.classList.contains('tube')) return;
+  document.activeElement.blur();
+  window.focus();
+}));
+
+// Sur une télé, les flèches déplacent souvent un pointeur : elles sont alors à lui, et la page n'y touche pas.
+// On le reconnaît à ce que la souris bouge juste après la flèche.
+const FOLLOW = 220, HELD = 4000;       // ms : entre la flèche et le pointeur ; après son dernier mouvement
+let pointer = false, moved = -HELD, pressed = -HELD, place = '', later = 0;
+const pointing = () => pointer && performance.now() - moved < HELD;
+document.addEventListener('mousemove', event => {
+  const now = `${event.screenX} ${event.screenY}`;
+  if (now === place) return;
+  place = now;
+  moved = performance.now();
+  if (moved - pressed < FOLLOW) { pointer = true; clearTimeout(later); later = 0; }
+}, true);
+document.addEventListener('pointerdown', () => { if (pointer) { moved = performance.now(); clearTimeout(later); later = 0; } }, true);
+// Le temps de voir si le pointeur a bougé.
+function soon(act) { later ||= setTimeout(() => { later = 0; pointer = false; act(); }, FOLLOW); }
+
 document.addEventListener('keydown', event => {
   const { key } = event, typing = document.activeElement?.id === 'ask';
   wake();
   if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const arrow = key.startsWith('Arrow') && !typing;
+  if (arrow) pressed = performance.now();
+  if ((arrow || key === 'Enter') && !typing && pointing()) return;
   if (MEDIA[key]) { event.preventDefault(); return act(MEDIA[key]); }
   if (!deck.started && !menu.shown) return;
   if (menu.shown) {
     if (key === 'Escape' || key === 'GoBack' || key === 'BrowserBack' || BACK.includes(event.keyCode) || (key === 'Backspace' && !typing)) { event.preventDefault(); return menu.close(); }
-    if (key === 'Enter' && document.activeElement?.nudge) { event.preventDefault(); return document.activeElement.nudge(1); }      // OK : le choix suivant
+    if (key === 'Enter' && document.activeElement?.nudge) { const row = document.activeElement; if (pointer) return soon(() => row.nudge(1)); event.preventDefault(); return document.activeElement.nudge(1); }      // OK : le choix suivant
     if (!key.startsWith('Arrow') || (typing && !/Up|Down/.test(key))) return;
+    if (pointer) return soon(() => menu.move(key));
     event.preventDefault();
     return menu.move(key);
   }
-  if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'm') { event.preventDefault(); return menu.open(); }
+  if (key === 'ArrowUp' || key === 'ArrowDown') return soon(() => menu.open());
+  if (key === 'm') { event.preventDefault(); return menu.open(); }
   if (key === '/') { event.preventDefault(); return menu.open('songs'); }
   if (event.repeat) return;
   const wanted = { ' ': 'toggle', Enter: 'toggle', ArrowLeft: 'previous', ArrowRight: 'next' }[key];
+  if (wanted && (arrow || (pointer && key === 'Enter'))) return soon(() => act(wanted));
   if (wanted && !(key === 'Enter' && document.activeElement?.closest?.('button'))) { event.preventDefault(); act(wanted); }
 });
 

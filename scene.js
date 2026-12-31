@@ -16,7 +16,7 @@ const TALL = 300;
 const ZOOM = 2;                       // grossissement des bulles, comme dans l'île ouverte
 const FINEST = 2.3e6, LEAST = 3e5;    // pixels peints : au plus, et au moins sur une télé lente
 const COVER = { y: .454, high: .278, wide: 1.5 };
-const REST = 2500;                    // ms sans bouger avant de cacher la souris et les boutons du coin
+const REST = 4000;                    // ms sans bouger avant de cacher la souris et les boutons du coin
 
 const $ = id => document.getElementById(id), root = document.documentElement;
 export const hooks = { seek() {}, step() {}, busy: () => false };      // remplis par tv.js
@@ -86,9 +86,11 @@ let still = 0;
 export function wake() {
   root.classList.remove('idle');
   clearTimeout(still);
-  still = setTimeout(() => { if (!music.held && !hooks.busy()) root.classList.add('idle'); }, REST);
+  still = setTimeout(() => (music.held || hooks.busy() ? wake() : root.classList.add('idle')), REST);
 }
-document.addEventListener('mousemove', wake);
+// Le navigateur envoie aussi des mouvements sans que la souris bouge, quand la page change sous elle.
+let spot = '';
+document.addEventListener('mousemove', event => { const now = `${event.screenX} ${event.screenY}`; if (now !== spot) { spot = now; wake(); } });
 document.addEventListener('pointermove', event => goo.touch(event.clientX, event.clientY));
 root.addEventListener('pointerleave', () => goo.release());
 
