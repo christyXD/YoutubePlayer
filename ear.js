@@ -61,7 +61,8 @@ export class Ear {
   constructor(visual, lost) { Object.assign(this, { visual, lost, source: 'beat', sheet: null, seen: null, place: () => null, bpm: 126, turn: 0, count: -1, time: 0 }); }
 
   // Le relevé du morceau, s'il existe.
-  async load(id) {
+  async load(id, again = false) {
+    if (again) this.index = null;
     this.sheet = null;
     this.wanted = id;
     try {

@@ -125,6 +125,20 @@ export class Deck {
     this.order.splice(this.started ? this.at + 1 : Math.floor(Math.random() * (this.order.length + 1)), 0, id);
   }
 
+  // La playlist a changé : le morceau en cours et l'ordre déjà tiré ne bougent pas, les nouveaux s'y glissent au hasard.
+  // `kept` : ceux ajoutés depuis ce site. Renvoie les nouveaux.
+  renew(list, kept = []) {
+    const now = new Set([...list, ...kept]), fresh = [...now].filter(id => !this.ids.includes(id));
+    if (!list.length) return [];
+    for (const id of this.ids.filter(id => !now.has(id))) this.exclude(id);
+    for (const id of fresh) {
+      const from = this.at + 1;
+      this.ids.push(id);
+      if (!this.order.includes(id, from)) this.order.splice(from + Math.floor(Math.random() * (this.order.length - from + 1)), 0, id);
+    }
+    return fresh;
+  }
+
   // Les morceaux à venir ; `skip` en retire un pour ce tour seulement.
   get coming() { return this.order.slice(this.at + 1).filter(id => !this.broken.has(id)); }
   skip(id) { this.order = this.order.filter((one, i) => one !== id || i <= this.at); }

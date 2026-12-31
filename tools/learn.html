@@ -21,7 +21,7 @@ button:disabled { opacity: .4; }
 <h1>Relevé des basses</h1>
 <p id="state" role="status">Chargement de la playlist…</p>
 <section id="drop"><h2>Avec tes fichiers audio</h2><p>Le plus rapide : quelques secondes par morceau. Dépose ici ceux que tu as. Ils sont analysés sur ce PC et ne partent nulle part.</p><input id="files" type="file" accept="audio/*,video/*" multiple hidden><label for="files" tabindex="0">Choisir des fichiers</label></section>
-<section><h2>En écoutant la playlist</h2><p>En silence et en vitesse double. Accepte le partage de cet onglet avec son audio, et laisse la fenêtre ouverte.</p><button id="go" disabled>Écouter ce qui manque</button></section>
+<section><h2>En écoutant la playlist</h2><p>En silence et en vitesse double. Accepte le partage de cet onglet avec son audio, et laisse la page ouverte : les prochains sons ajoutés à la playlist seront relevés et mis en ligne tout seuls.</p><button id="go" disabled>Écouter ce qui manque</button></section>
 <section><h2>Mettre sur le site</h2><p>Envoie les relevés, jamais les sons. La télé les a après un rechargement de la page, environ une minute plus tard.</p><button id="out" disabled>Mettre en ligne</button></section>
 <div id="slot"></div>
 <div id="log"></div>
@@ -35,12 +35,14 @@ const send = body => fetch('/done', { method: 'POST', body: JSON.stringify(body)
 const log = text => $('log').prepend(Object.assign(document.createElement('div'), { textContent: text }));
 const known = {}, done = new Set(have);
 $('out').disabled = !fresh;
-$('out').onclick = async () => {
+const publish = async () => {
   $('out').disabled = true;
   const { ok, said } = await (await fetch('/publish', { method: 'POST' })).json();
   log(said);
   $('out').disabled = ok;
+  return ok;
 };
+$('out').onclick = publish;
 let ids = [], take = null, tick = null;
 const missing = () => ids.filter(id => !done.has(id)), nameOf = id => { const { title, artist } = named(known[id] ?? {}); return title ? `${artist} - ${title}` : id; };
 const count = (more = '') => { $('state').textContent = `${ids.length - missing().length} morceaux relevés sur ${ids.length}${more}`; };
@@ -59,7 +61,17 @@ for (let i = 0; i < 60 && !tube.getPlaylist()?.length; i++) await new Promise(ne
 ids = [...new Set(tube.getPlaylist() ?? [])];
 count(ids.length ? '' : ' : la playlist ne s\'ouvre pas, recharge la page');
 await Promise.all(ids.map(async id => { try { const { title, author_name: author } = await (await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`)).json(); known[id] = { title, author }; } catch { /* sans titre */ } }));
-$('go').disabled = !missing().length;
+$('go').disabled = !ids.length;
+
+// La playlist telle qu'elle est maintenant, lue par le site.
+async function renew() {
+  try {
+    const songs = await (await fetch('/list')).json();
+    if (!songs.length) return;
+    for (const { id, title, author } of songs) known[id] = { title, author };
+    ids = songs.map(one => one.id);
+  } catch { /* au prochain tour */ }
+}
 
 // Une mesure : le coup, le tempo et les niveaux, rangés par dixième de seconde.
 class Sheet {
@@ -123,14 +135,26 @@ $('go').onclick = async () => {
   };
   try { await ear.listen('tab'); } catch (error) { $('go').disabled = false; return log(error.name === 'NotAllowedError' ? 'Partage refusé.' : error.message); }
   const tried = {};
-  for (let id; ear.source === 'tab' && (id = missing().find(one => (tried[one] ?? 0) < 2));) {
+  let made = 0, seen = 0, again = 0;
+  while (ear.source === 'tab') {
+    if (Date.now() - seen > 120000) { seen = Date.now(); await renew(); }
+    const id = missing().find(one => (tried[one] ?? 0) < 2);
+    if (!id) {
+      if (made && Date.now() > again) { if (await publish()) made = 0; else again = Date.now() + 60000; }
+      tube.stopVideo();
+      count(', en attente des prochains ajouts');
+      await new Promise(next => setTimeout(next, 2000));
+      continue;
+    }
     tried[id] = (tried[id] ?? 0) + 1;
     count(`, en cours : ${nameOf(id)}`);
-    await keep(await listen(id));
+    if (await keep(await listen(id)) && ++made >= 8 && await publish()) made = 0;
   }
+  if (made) await publish();
   tube.stopVideo();
   ear.stop();
-  $('go').disabled = !missing().length;
+  count();
+  $('go').disabled = false;
 };
 
 // Un fichier : le même calcul, sans attendre la fin du morceau.

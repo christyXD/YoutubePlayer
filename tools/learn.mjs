@@ -12,6 +12,7 @@ const LAG = .075, FILE_LAG = .04;      // secondes entre un son et sa mesure : l
 const words = process.argv.slice(2), option = (name, or) => { const at = words.indexOf(`--${name}`); return at < 0 ? or : words[at + 1]; };
 const rate = +option('rate', 2), port = +option('port', 5195), out = path.join(ROOT, option('out', 'beats'));
 fs.mkdirSync(out, { recursive: true });
+const SITE = 'https://youtubeplayer-lovat.vercel.app';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript' };
 const have = () => fs.readdirSync(out).filter(name => name !== 'index.json' && name.endsWith('.json')).map(name => name.slice(0, -5)).sort();
 
@@ -51,6 +52,7 @@ http.createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://x'), tell = value => { response.setHeader('content-type', 'application/json'); response.end(JSON.stringify(value)); };
   if (request.headers.host !== `localhost:${port}`) return response.writeHead(403).end();
   if (pathname === '/setup') return tell({ list: LIST, rate, have: have(), fresh: await waiting().catch(() => false) });
+  if (pathname === '/list') return tell(await fetch(`${option('site', SITE)}/api/list?list=${LIST}`).then(answer => (answer.ok ? answer.json() : [])).catch(() => []));
   const own = request.method === 'POST' && request.headers.origin === `http://localhost:${port}`;
   if (pathname === '/publish' && own) return tell(await publish());
   if (pathname === '/done' && own) {

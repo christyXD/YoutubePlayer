@@ -6,6 +6,7 @@ import { Menu } from './menu.js';
 
 const LIST = new URLSearchParams(location.search).get('list') ?? 'PLCcjOTIExeaI';
 const ADDED = 'added';
+const RENEW = 2 * 60000;             // ms entre deux lectures de la playlist
 const $ = id => document.getElementById(id), root = document.documentElement;
 const plain = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -45,11 +46,30 @@ const deck = new Deck('tube', LIST, {
     $('count').textContent = `${count + added.length} morceaux, dans le désordre`;
     $('start').disabled = false;
     $('start').focus();
+    renew();
+    setInterval(renew, RENEW);
     titles(deck.ids, all => { known = { ...known, ...all }; tell(); if (menu.shown && menu.rolls && !results) fill(); });
   },
   track(id) { ear.tune(id); ear.load(id); tell(); dress(id); if (menu.shown && menu.rolls) fill(); },
   fail: text => { if (deck.started) note(text); else $('count').textContent = text; },
 });
+
+// Les ajouts et les retraits faits dans YouTube arrivent ici sans toucher au morceau en cours.
+async function renew() {
+  try {
+    const answer = await fetch(`api/list?list=${encodeURIComponent(LIST)}`);
+    if (answer.ok) {
+      const songs = await answer.json(), before = deck.ids.length;
+      for (const one of songs) known[one.id] = one;
+      const fresh = deck.renew(songs.map(one => one.id), added.map(one => one.id));
+      if (fresh.length) note(fresh.length > 1 ? `${fresh.length} nouveaux sons dans la playlist` : `Nouveau dans la playlist : ${infoOf(fresh[0]).title}`);
+      if (!deck.started) $('count').textContent = `${deck.ids.length} morceaux, dans le désordre`;
+      if ((fresh.length || deck.ids.length !== before) && menu.shown && menu.rolls && !results) fill();
+    }
+  } catch { /* au prochain tour */ }
+  // Ses basses viennent peut-être d'arriver.
+  if (deck.started && !ear.sheet) ear.load(deck.id, true); else ear.index = null;
+}
 
 const ear = new Ear(visual, () => { note("Le partage du son s'est arrêté : les effets sont de nouveau en automatique."); if (menu.shown && menu.fine) menu.redraw(); });
 // `tv.lag` : une télé sort parfois le son après l'image.
