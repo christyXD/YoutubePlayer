@@ -1,0 +1,206 @@
+import { hooks, music, visual, onMedia, onOptions, show, showBehind, wake } from './scene.js';
+import { Deck, named, picture, titles } from './player.js';
+import { Ear } from './ear.js';
+import { Menu } from './menu.js';
+
+const LIST = new URLSearchParams(location.search).get('list') ?? 'PLCcjOTIExeaI';
+const ADDED = 'added';
+const $ = id => document.getElementById(id), root = document.documentElement;
+const plain = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+let known = {}, added = [], hint = 0;
+try { added = JSON.parse(localStorage.getItem(ADDED)) ?? []; } catch { /* première visite */ }
+
+function note(text) {
+  $('note').textContent = text;
+  $('note').classList.add('on');
+  clearTimeout(hint);
+  hint = setTimeout(() => $('note').classList.remove('on'), 5000);
+}
+
+// Les titres
+const infoOf = id => named(known[id] ?? deck.data ?? {});
+function tell() {
+  if (!deck.started) return;
+  const { title, artist } = infoOf(deck.id);
+  onMedia({ title: title || 'Chargement…', artist, playing: deck.playing, position: deck.position, updated_at: Date.now(), rate: 1, duration: deck.duration, can_previous: true, can_next: true, can_seek: deck.duration > 0 });
+  if ('mediaSession' in navigator && title) document.title = `${title} · NY2027`;
+}
+
+let shownCover = null;
+async function dress(id) {
+  const source = await picture(id);
+  if (!source) return;
+  if (id !== deck.id) return URL.revokeObjectURL(source);
+  await music.setCover(source);
+  showBehind();
+  if (shownCover) URL.revokeObjectURL(shownCover);
+  shownCover = source;
+}
+
+const deck = new Deck('tube', LIST, {
+  ready(count) {
+    for (const one of added) { known[one.id] ??= one; deck.include(one.id); }
+    $('count').textContent = `${count + added.length} morceaux, dans le désordre`;
+    $('start').disabled = false;
+    $('start').focus();
+    titles(deck.ids, all => { known = { ...known, ...all }; tell(); if (menu.shown && menu.view === 'songs' && !results) fill(); });
+  },
+  track(id) { ear.tune(id); tell(); dress(id); if (menu.shown && menu.view === 'songs') fill(); },
+  fail: text => { if (deck.started) note(text); else $('count').textContent = text; },
+});
+
+const ear = new Ear(visual, () => { note("Le partage du son s'est arrêté : le rythme est de nouveau simulé."); if (menu.shown && menu.fine) menu.redraw(); });
+hooks.step = (dt, playing) => ear.step(dt, playing);
+hooks.seek = position => { deck.seek(position); tell(); };
+hooks.busy = () => menu.shown;
+setInterval(tell, 500);
+
+// La page Musique
+let query = '', results = null, searching = false, list = null;
+const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+
+function song(id) {
+  const row = make('div', 'line'), play = Object.assign(make('button', 'song'), { type: 'button' }), words = make('div'), { title, artist } = named(known[id] ?? {});
+  play.dataset.id = `song ${id}`;
+  if (id === deck.id) play.setAttribute('aria-current', true);
+  words.append(make('b', '', title || 'Morceau sans titre'), make('span', '', artist));
+  play.append(Object.assign(make('img'), { src: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, alt: '', loading: 'lazy' }), words);
+  play.onclick = () => begin(() => deck.play(id));
+  row.append(play);
+  const mine = added.some(one => one.id === id);
+  if (!mine && deck.ids.includes(id)) return row;
+  const put = Object.assign(make('button', 'round', mine ? '−' : '+'), { type: 'button', title: mine ? 'Retirer de la liste' : 'Ajouter à la liste' });
+  put.setAttribute('aria-label', put.title);
+  put.dataset.id = `put ${id}`;
+  put.onclick = () => {
+    if (mine) { added = added.filter(one => one.id !== id); deck.exclude(id); note('Retiré de la liste'); }
+    else { added.push({ id, title: known[id]?.title, author: known[id]?.author }); deck.include(id); note('Ajouté : il passe juste après'); }
+    try { localStorage.setItem(ADDED, JSON.stringify(added)); } catch { /* navigation privée */ }
+    fill();
+  };
+  row.append(put);
+  return row;
+}
+
+function fill() {
+  if (!list?.isConnected) return;
+  const held = document.activeElement?.dataset.id, words = plain(query).split(/\s+/).filter(Boolean);
+  const said = id => plain(`${known[id]?.title ?? ''} ${known[id]?.author ?? ''}`), found = deck.ids.filter(id => words.every(word => said(id).includes(word)));
+  list.replaceChildren(make('h2', '', query ? `Dans la liste (${found.length})` : `La liste (${found.length})`), ...found.map(song));
+  if (query) {
+    list.append(make('h2', '', 'Sur YouTube'));
+    if (searching) list.append(make('p', 'empty', 'Recherche…'));
+    else if (typeof results === 'string') list.append(make('p', 'empty', results));
+    else if (results) list.append(...results.filter(id => !found.includes(id)).map(song));
+    else list.append(make('p', 'empty', 'Appuie sur Entrée pour chercher.'));
+  }
+  if (held) list.querySelector(`[data-id="${CSS.escape(held)}"]`)?.focus({ preventScroll: true });
+}
+
+// Un lien YouTube collé marche sans clé ; des mots passent par api/search.js.
+async function search() {
+  const asked = query.trim(), id = asked.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([\w-]{11})/)?.[1];
+  if (!asked) return;
+  searching = true;
+  fill();
+  let answer;
+  try {
+    if (id) { await titles([id], all => { known = { ...known, ...all }; }); answer = known[id] ? [id] : 'Ce lien ne mène à aucune vidéo lisible.'; }
+    else {
+      const reply = await fetch(`api/search?q=${encodeURIComponent(asked)}`);
+      if (reply.status === 501 || reply.status === 404) answer = "La clé YouTube n'est pas encore installée. En attendant, colle ici le lien d'une vidéo.";
+      else if (!reply.ok) answer = 'YouTube refuse la recherche. La limite gratuite du jour est peut-être atteinte : colle le lien de la vidéo.';
+      else {
+        const all = await reply.json();
+        for (const { id: one, title, author } of all) known[one] ??= { title, author };
+        answer = all.length ? all.map(one => one.id) : 'Rien trouvé.';
+      }
+    }
+  } catch { answer = 'Pas de connexion.'; }
+  if (asked !== query.trim()) return;
+  searching = false;
+  results = answer;
+  fill();
+}
+
+const SOURCES = [['beat', 'Rythme simulé'], ['tab', "Le vrai son de l'onglet"], ['mic', 'Le micro']];
+function songs(page) {
+  const ask = Object.assign(make('input'), { id: 'ask', type: 'search', placeholder: 'Titre, artiste ou lien YouTube', value: query, autocomplete: 'off', enterKeyHint: 'search' });
+  ask.dataset.id = 'ask';
+  ask.oninput = () => { query = ask.value; results = null; searching = false; fill(); };
+  const first = make('div', 'row'), form = make('form');
+  form.onsubmit = event => { event.preventDefault(); search(); };
+  form.append(ask);
+  first.append(form);
+  list = make('div', 'row');
+  page.append(first, list);
+  fill();
+}
+
+// Au bout des réglages fins.
+function extra(page) {
+  const second = make('div', 'row'), chips = make('div', 'chips');
+  second.append(make('h2', '', 'Les effets suivent'), make('small', '', "Une page web n'entend pas YouTube. Sur un ordinateur, Chrome peut partager le son de l'onglet"));
+  for (const [source, text] of SOURCES) {
+    const chip = Object.assign(make('button', 'chip', text), { type: 'button' });
+    chip.dataset.id = `ear ${source}`;
+    chip.setAttribute('aria-pressed', ear.source === source);
+    chip.onclick = async () => {
+      try { await ear.listen(source); } catch (error) { note(error.name === 'NotAllowedError' ? 'Partage refusé : le rythme reste simulé.' : error.message); }
+      menu.redraw();
+    };
+    chips.append(chip);
+  }
+  second.append(chips);
+  page.append(second);
+}
+
+const menu = new Menu(onOptions, songs, extra);
+
+function begin(act = () => deck.start()) {
+  $('door').classList.add('gone');
+  $('start').disabled = true;       // sinon OK le presserait encore
+  document.activeElement?.closest?.('#door')?.blur();
+  root.classList.add('rolling');
+  act();
+  tell();
+  navigator.wakeLock?.request('screen').catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && deck.started) navigator.wakeLock?.request('screen').catch(() => {}); });
+
+const actions = { toggle: () => deck.toggle(), next: () => deck.next(), previous: () => deck.previous() };
+function act(name) { if (deck.started) { actions[name](); tell(); } }
+for (const name of Object.keys(actions)) $(name).onclick = () => { act(name); $(name).blur(); };
+$('start').onclick = () => begin();
+$('tune').onclick = () => (menu.shown ? menu.close() : menu.open());
+$('find').onclick = () => menu.open('songs');
+$('wide').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => note('Le plein écran est refusé ici.')); $('wide').blur(); };
+$('island').addEventListener('click', event => { if (menu.shown && !event.target.closest('button, #player')) menu.close(); });
+
+const BACK = [10009, 461];      // la touche retour des télés Samsung et LG
+const MEDIA = { MediaPlayPause: 'toggle', MediaPlay: 'toggle', MediaPause: 'toggle', MediaTrackNext: 'next', MediaFastForward: 'next', MediaTrackPrevious: 'previous', MediaRewind: 'previous' };
+document.addEventListener('keydown', event => {
+  const { key } = event, typing = document.activeElement?.id === 'ask';
+  wake();
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (MEDIA[key]) { event.preventDefault(); return act(MEDIA[key]); }
+  if (!deck.started && !menu.shown) return;
+  if (menu.shown) {
+    if (key === 'Escape' || key === 'GoBack' || key === 'BrowserBack' || BACK.includes(event.keyCode) || (key === 'Backspace' && !typing)) { event.preventDefault(); return menu.close(); }
+    if (key === 'Enter' && document.activeElement?.nudge) { event.preventDefault(); return document.activeElement.nudge(1); }      // OK : le choix suivant
+    if (!key.startsWith('Arrow') || (typing && !/Up|Down/.test(key))) return;
+    event.preventDefault();
+    return menu.move(key);
+  }
+  if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'm') { event.preventDefault(); return menu.open(); }
+  if (key === '/') { event.preventDefault(); return menu.open('songs'); }
+  if (event.repeat) return;
+  const wanted = { ' ': 'toggle', Enter: 'toggle', ArrowLeft: 'previous', ArrowRight: 'next' }[key];
+  if (wanted && !(key === 'Enter' && document.activeElement?.closest?.('button'))) { event.preventDefault(); act(wanted); }
+});
+
+onOptions(menu.saved);
+onMedia({ title: '', artist: '', playing: false, position: 0, updated_at: Date.now(), rate: 1, duration: 0 });
+show();
+Object.assign(window, { tv: { deck, ear, menu, visual, note } });      // pour la console

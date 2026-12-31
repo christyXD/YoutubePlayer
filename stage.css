@@ -1,0 +1,76 @@
+/* Le lecteur en plein écran. `--u` : un centième de la hauteur de l'écran, tout en dépend. */
+:root { --u: 1vh; --paper: #000; --ink: #fff; --soft: rgb(255 255 255 / .62); --track: rgb(255 255 255 / .24); }
+:root[data-theme=light] { --paper: #F5F5F7; --ink: #1D1D1F; --soft: rgb(29 29 31 / .62); --track: rgb(29 29 31 / .2); }
+/* En verre, le texte suit la lumière de l'écran derrière, pas le thème. */
+:root.glassy { --paper: #000; --ink: #fff; --soft: rgb(255 255 255 / .74); --track: rgb(255 255 255 / .3); }
+:root.glassy.bright { --paper: #fff; --ink: #1D1D1F; --soft: rgb(29 29 31 / .74); --track: rgb(29 29 31 / .24); }
+.glassy #island { background: none; }
+.glassy #player::before { content: ""; position: absolute; z-index: -1; inset: calc(-.5 * var(--u)) calc(-2 * var(--u)); border-radius: calc(6 * var(--u)); background: var(--paper); opacity: .3; filter: blur(calc(3 * var(--u))); }
+.glassy.bright #player::before { opacity: .72; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default; }
+body { font: 400 calc(1.4 * var(--u)) "SF Pro Text", "SF Pro", "SF Pro Display", Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--ink); }
+
+/* Fermée puis ouverte d'un fondu, sur le bureau : la fenêtre est transparente. */
+#island { position: absolute; inset: 0; overflow: hidden; background: var(--paper); opacity: 0; transition: opacity .28s ease-out; }
+.shown #island { opacity: 1; }
+.idle, .idle * { cursor: none !important; }
+#veil { position: absolute; inset: 0; width: 100%; height: 100%; }
+#goo, #dust { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+.gooey:not(.dusty) #goo, .dusty #dust { display: block; }
+/* Une vitre sur le slime. Ce qui suit dans la page, la cover d'abord, est posé dessus. */
+#pane { position: absolute; left: 0; top: 0; display: none; pointer-events: none; }
+html.paned #pane { display: block; }
+html.paned :is(#veil, #goo, #dust) { opacity: 0; }     /* la vitre les peint déjà : deux fois, le verre fumé serait deux fois plus sombre */
+/* Sur le slime, le texte est toujours blanc : la lumière y baisse. */
+:root.gooey.gooey.gooey { --ink: #fff; --soft: rgb(255 255 255 / .82); --track: rgb(255 255 255 / .32); }
+.gooey #player::before { content: none !important; }
+.gooey #player :is(#title, #artist, #time, svg), .gooey #corner svg { filter: drop-shadow(0 0 calc(.4 * var(--u)) rgb(0 0 0 / .65)) !important; }
+.gooey #veil { display: none; }
+.gooey #cover, .gooey #scene { pointer-events: none; }
+#scene { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; visibility: hidden; }
+.over #scene { visibility: visible; }     /* la cover en slime, nette, devant le fond flouté */
+
+#cover { position: absolute; left: 50%; top: calc(45.4 * var(--u)); width: calc(var(--shape, 1) * var(--tall)); height: var(--tall); --tall: min(calc(55.6 * var(--u)), 62vw / var(--shape, 1)); transform: translate(-50%, -50%) scale(.94); border-radius: calc(.75 * var(--u)); overflow: hidden; box-shadow: 0 calc(1.6 * var(--u)) calc(5 * var(--u)) rgb(0 0 0 / .3); transition: transform .6s cubic-bezier(.3, 1.35, .5, 1), width .4s, height .4s; }
+.shown #cover { transform: translate(-50%, -50%); }
+.shown.paused #cover { transform: translate(-50%, -50%) scale(.965); }
+#cover:not(:has(.art)), .slime #cover { visibility: hidden; }
+.art, .art .picture { position: absolute; inset: 0; width: 100%; height: 100%; }
+.art canvas:not(.picture) { display: none; }
+
+#player { position: absolute; left: 50%; top: calc(75.2 * var(--u)); width: min(calc(42.6 * var(--u)), 88vw); transform: translateX(-50%); }
+/* Une bulle claire peut passer dessous. */
+.busy #player :is(#title, #artist, #time, svg), .busy #corner svg { filter: drop-shadow(0 0 calc(.35 * var(--u)) color-mix(in srgb, var(--paper) 50%, transparent)); }
+#title, #artist { width: fit-content; max-width: 130%; position: relative; left: 50%; transform: translateX(-50%); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: calc(2.15 * var(--u)); }
+#title { font-weight: 600; cursor: pointer; }
+#title:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+#artist { color: var(--soft); }
+#time { display: flex; align-items: center; gap: calc(1.6 * var(--u)); margin-top: calc(1.9 * var(--u)); font-size: calc(1.15 * var(--u)); color: var(--soft); font-variant-numeric: tabular-nums; }
+#time[hidden] { display: none; }
+#elapsed, #total { min-width: 3em; }
+#elapsed { text-align: right; }
+#seek { flex: 1; padding: calc(1 * var(--u)) 0; touch-action: none; }
+#seek.ready { cursor: pointer; }
+#bar { height: calc(.58 * var(--u)); border-radius: 9px; background: var(--track); overflow: hidden; transition: transform .2s cubic-bezier(.3, 1.6, .5, 1); }
+#seek.ready:hover #bar { transform: scaleY(1.4); }
+#seek.held #bar { transform: scaleY(1.8); }
+#progress { height: 100%; background: var(--ink); transform: scaleX(0); transform-origin: left; }
+#controls { display: flex; justify-content: center; gap: calc(.9 * var(--u)); margin-top: calc(.4 * var(--u)); }
+button { display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer; transition: background .15s, transform .15s, opacity .3s; }
+button:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
+button:active { transform: scale(.88); }
+button:disabled { opacity: .3; pointer-events: none; }
+button:focus { outline: none; }
+button:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+#controls button { width: calc(4 * var(--u)); height: calc(4 * var(--u)); }
+#controls svg { width: calc(2.5 * var(--u)); fill: currentColor; stroke-width: 1.4; }
+#toggle svg { width: calc(2.8 * var(--u)); }
+#toggle:not(.playing) .pause, #toggle.playing .play { display: none; }
+
+#corner { position: absolute; right: calc(1 * var(--u)); top: calc(1 * var(--u)); display: flex; gap: calc(.4 * var(--u)); transition: opacity .3s; }
+#corner button { width: max(30px, 2.9vh); height: max(30px, 2.9vh); color: var(--soft); }
+#corner button:hover { color: var(--ink); }
+#corner svg { width: 58%; stroke-width: 1.7; }
+.idle #corner { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { #island, #cover { transition: none; } }

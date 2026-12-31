@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<title>NY2027</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9'/><path d='M12 9v14l11-7z' fill='white'/></svg>">
+<link rel="stylesheet" href="engine/fonts/inter.css">
+<link rel="stylesheet" href="stage.css">
+<link rel="stylesheet" href="tv.css">
+<script>
+try { localStorage.setItem('language', 'fr'); } catch {}
+// Les navigateurs de télé ont souvent quelques années de retard.
+Array.prototype.findLast ??= function (test) { for (let i = this.length - 1; i >= 0; i--) if (test(this[i], i, this)) return this[i]; };
+</script>
+</head>
+<body>
+<canvas id="behind"></canvas>
+<main id="island">
+  <canvas id="veil"></canvas>
+  <canvas id="goo"></canvas>
+  <canvas id="dust"></canvas>
+  <canvas id="pane"></canvas>
+  <div id="scene"><canvas id="lava"></canvas></div>
+  <div id="cover" aria-hidden="true"></div>
+  <div id="screen"><div id="tube"></div></div>
+  <div id="player">
+    <div id="title"></div>
+    <div id="artist"></div>
+    <div id="time"><span id="elapsed"></span><div id="seek"><div id="bar"><div id="progress"></div></div></div><span id="total"></span></div>
+    <div id="controls">
+      <button id="previous" type="button" aria-label="Précédent"><svg viewBox="0 0 28 24"><path d="M12.6 6.2v11.6L3.2 12zM24.8 6.2v11.6L15.4 12z"/></svg></button>
+      <button id="toggle" type="button" aria-label="Lire"><svg viewBox="0 0 28 24"><path class="play" d="M8 3.8v16.4L22 12z"/><path class="pause" d="M7.6 2.6h3.3v18.8H7.6zM17.1 2.6h3.3v18.8h-3.3z"/></svg></button>
+      <button id="next" type="button" aria-label="Suivant"><svg viewBox="0 0 28 24"><path d="M3.2 6.2v11.6L12.6 12zM15.4 6.2v11.6L24.8 12z"/></svg></button>
+    </div>
+  </div>
+  <div id="corner">
+    <button id="find" type="button" aria-label="Rechercher"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/></svg></button>
+    <button id="tune" type="button" aria-label="Réglages"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button>
+    <button id="wide" type="button" aria-label="Plein écran"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"/></svg></button>
+  </div>
+</main>
+<aside id="panel" aria-label="Réglages" hidden>
+  <header><span id="help"></span><button id="close" type="button" tabindex="-1" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div id="page"></div>
+</aside>
+<div id="note" role="status"></div>
+<section id="door">
+  <h1>NY2027</h1>
+  <p id="count">Chargement de la playlist…</p>
+  <button id="start" type="button" disabled>Lancer la musique</button>
+  <p class="keys">Gauche, droite : changer de morceau. Haut ou bas : le menu. OK : pause.</p>
+</section>
+<span id="mini" hidden></span>
+<script type="module" src="tv.js"></script>
+</body>
+</html>
