@@ -29,8 +29,9 @@ button:disabled { opacity: .4; }
 <script type="module">
 import { Ear } from '../ear.js';
 import { Clock } from '../clock.js';
+import { Sheet, make, study } from './study.js';
 import { named } from '../player.js';
-const { list: LIST, rate: RATE, have, fresh } = await (await fetch('/setup')).json(), STEP = .1, $ = id => document.getElementById(id);
+const { list: LIST, rate: RATE, have, fresh } = await (await fetch('/setup')).json(), $ = id => document.getElementById(id);
 const send = body => fetch('/done', { method: 'POST', body: JSON.stringify(body) }).then(answer => answer.json());
 const log = text => $('log').prepend(Object.assign(document.createElement('div'), { textContent: text }));
 const known = {}, done = new Set(have);
@@ -46,7 +47,6 @@ $('out').onclick = publish;
 let ids = [], take = null, tick = null;
 const missing = () => ids.filter(id => !done.has(id)), nameOf = id => { const { title, artist } = named(known[id] ?? {}); return title ? `${artist} - ${title}` : id; };
 const count = (more = '') => { $('state').textContent = `${ids.length - missing().length} morceaux relevés sur ${ids.length}${more}`; };
-const make = () => ({ levels: Array(7).fill(0), hear(levels) { this.levels = levels; }, strike(force) { this.hit = force; }, follow(beat) { this.beat = beat; } });
 const visual = make(), ear = new Ear(visual, () => { $('go').disabled = false; take?.end('partage arrêté'); });
 
 // Un minuteur à part : celui d'une page cachée ralentit.
@@ -73,19 +73,6 @@ async function renew() {
   } catch { /* au prochain tour */ }
 }
 
-// Une mesure : le coup, le tempo et les niveaux, rangés par dixième de seconde.
-class Sheet {
-  constructor() { Object.assign(this, { hits: [], beats: [], rows: [], sum: null, count: 0, slot: 0 }); }
-  add(at, { hit, beat, levels }) {
-    if (hit) this.hits.push([+at.toFixed(2), +hit.toFixed(2)]);
-    if (beat) this.beats.push([+at.toFixed(2), +beat.bpm.toFixed(2), +beat.phase.toFixed(3)]);
-    const next = Math.floor(at / STEP);
-    if (next !== this.slot) { if (this.sum) this.rows[this.slot] = this.sum.map(n => +(n / this.count).toFixed(3)); Object.assign(this, { slot: next, sum: null, count: 0 }); }
-    this.sum = levels.map((n, i) => n + (this.sum?.[i] ?? 0));
-    this.count++;
-  }
-  pack(more) { return { hits: this.hits, beats: this.beats, rows: this.rows, step: STEP, ...more }; }
-}
 async function keep(sheet) {
   const { ok, said } = await send(sheet);
   if (ok) { done.add(sheet.id); $('out').disabled = false; }
@@ -157,21 +144,6 @@ $('go').onclick = async () => {
   $('go').disabled = false;
 };
 
-// Un fichier : le même calcul, sans attendre la fin du morceau.
-async function study(file) {
-  const probe = new OfflineAudioContext(1, 1, 48000), sound = await probe.decodeAudioData(await file.arrayBuffer());
-  const context = new OfflineAudioContext(1, sound.length, sound.sampleRate), input = context.createBufferSource(), out = make(), alone = new Ear(out, () => {}), sheet = new Sheet();
-  input.buffer = sound;
-  alone.hook(context, input);
-  alone.tune('');
-  const every = .016;
-  let last = 0;
-  const plan = at => { if (at < sound.duration - .05) context.suspend(at).then(() => { const now = context.currentTime; out.hit = 0; out.beat = null; alone.step(now - last, true, now); last = now; sheet.add(now, out); plan(now + every); context.resume(); }); };
-  plan(every);
-  input.start();
-  await context.startRendering();
-  return sheet.pack({ why: 'fini', seconds: sound.duration, rate: 1, file: true });
-}
 const words = text => new Set(text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(word => word.length > 1 && !/^(official|officiel|video|audio|lyrics?|clip|feat|ft|prod|mp3|wav|m4a|hd|hq|music)$/.test(word)));
 function match(name) {
   const own = words(name), rated = ids.map(id => {

@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Relevé automatique</title>
+<script type="module">
+import { study } from './study.js';
+const send = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) });
+for (const id of await (await fetch('/todo')).json()) {
+  try { await send('/done', { id, ...await study(await fetch(`/audio/${id}`)) }); } catch (error) { await send('/done', { id, why: `illisible (${error.message})`, rows: [], step: 1, seconds: 0 }); }
+}
+await send('/finished', null);
+</script>
